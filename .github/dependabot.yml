@@ -11,6 +11,10 @@ updates:
     groups:
       python:
         patterns: ["*"]
+    ignore:
+      # pytest-playwright needs python-slugify below 10. CI says when this can go.
+      - dependency-name: python-slugify
+        versions: [">=10"]
   - package-ecosystem: github-actions
     directory: /
     schedule:

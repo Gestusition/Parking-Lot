@@ -52,6 +52,18 @@ jobs:
           cache: pip
           cache-dependency-path: Parking-Lot/requirements-test.txt
       - run: pip install -r requirements-test.txt
+      - name: Is the python-slugify rule for Dependabot still needed?
+        shell: python
+        run: |
+          from importlib.metadata import requires
+          from packaging.requirements import Requirement
+
+          needs = [Requirement(r) for r in requires("pytest-playwright")]
+          if all(r.specifier.contains("10.0.1") for r in needs if r.name == "python-slugify"):
+              print("::warning file=.github/dependabot.yml::pytest-playwright accepts "
+                    "python-slugify 10 now. Remove the ignore rule.")
+          else:
+              print("Still needed.")
       - run: playwright install --with-deps chromium
       - run: pytest tests/e2e -m e2e --screenshot only-on-failure --tracing retain-on-failure
       - uses: actions/upload-artifact@v7
