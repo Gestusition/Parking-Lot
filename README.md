@@ -162,10 +162,19 @@ packages and publishes a release.
 - A parked vehicle that hides most of the spot behind it blocks that spot too.
   Place cameras high up, or use a second one.
 
-## Licences
+## Licence
 
-This program is under the MIT licence. It uses YOLOX (Apache-2.0), ONNX Runtime,
-fast-alpr and its models (MIT), OpenCV (Apache-2.0), NumPy (BSD) and PySide6/Qt
-(LGPL-3.0). The window uses the typeface Geist (OFL-1.1) and icons from Lucide (ISC), and
-the photos in the pictures above are from Unsplash and Pexels. A closed commercial product is possible with these, but it has to
-follow the terms of each, above all the LGPL for Qt. This is not legal advice.
+NullSpace is **not open source**. The code is public to read, under the
+[PolyForm Strict License 1.0.0](LICENSE). In short, and the full text is what counts:
+
+- You may run it for noncommercial purposes: privately, to learn, at a school, in a charity.
+- You may not use it commercially, pass it on, change it or build something new from it.
+
+For anything else, a commercial licence included, ask the author first:
+[kiracpolatkan.com](https://kiracpolatkan.com). Versions up to January 1, 2027 were
+published under the MIT licence, and copies of those keep it.
+
+It uses YOLOX (Apache-2.0), ONNX Runtime, fast-alpr and its models (MIT), OpenCV
+(Apache-2.0), NumPy (BSD) and PySide6/Qt (LGPL-3.0). `setup.bat` downloads them, and
+they keep their own licences. The window uses the typeface Geist (OFL-1.1) and icons
+from Lucide (ISC). The photos in the pictures above are from Unsplash and Pexels.
