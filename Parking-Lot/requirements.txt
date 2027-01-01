@@ -1,5 +1,25 @@
-# CPU, or any computer without an NVIDIA GPU. With one, use requirements-gpu.txt.
-opencv-python
-numpy
-PySide6
-fast-alpr[onnx]>=0.4
+# Any computer without an NVIDIA graphics card. setup.bat chooses the right file.
+# Every version is fixed, because newer ones do not always work together.
+# Dependabot suggests updates, and CI tries them before they are merged.
+
+# used by the program
+fast-alpr==0.4.0
+numpy==2.6.0
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+pyside6-essentials==6.12.1
+
+# needed by the packages above
+colorama==0.4.6 ; sys_platform == 'win32'
+fast-plate-ocr==1.1.0
+flatbuffers==26.12.11
+markdown-it-py==4.4.0
+mdurl==0.1.2
+open-image-models==0.6.0
+packaging==26.4
+protobuf==7.37.1
+pygments==2.21.1
+pyyaml==6.0.5
+rich==15.0.0
+shiboken6==6.12.1
+tqdm==4.70.2
