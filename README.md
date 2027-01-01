@@ -19,7 +19,8 @@ the entrance, and can read number plates. No sensors in the ground or ceiling.
 | ![Search in the dark theme](docs/search.webp) **Search** a plate from anywhere with Ctrl+K | Light and dark theme. A desktop program: no browser, no account, nothing leaves your computer. |
 
 <sub>The pictures show the real program with stock photos. The cars in them were marked by hand,
-and the plates are invented: they come from series that were not in use when the pictures were made.</sub>
+and the plates, Turkish and foreign, are invented: they come from series or use letters that
+were not in use when the pictures were made.</sub>
 
 ## Setup (Windows)
 
