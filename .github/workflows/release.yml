@@ -1,4 +1,4 @@
-# Push a tag such as v2.0.0 to test, package and publish a release.
+# Push a tag such as v0.0.2 to test, package and publish a release.
 name: Release
 
 on:
@@ -24,4 +24,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" "Parking-Lot-$GITHUB_REF_NAME.zip" --verify-tag --generate-notes
+        run: |
+          # Versions below 1.0 are marked as not ready for real use.
+          case "$GITHUB_REF_NAME" in v0.*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "$GITHUB_REF_NAME" "Parking-Lot-$GITHUB_REF_NAME.zip" --verify-tag --generate-notes $pre
