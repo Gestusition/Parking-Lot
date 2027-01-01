@@ -27,7 +27,7 @@ def main():
     try:
         if args.headless:
             return run_headless(settings, manager, db, display)
-        from PyQt6.QtWidgets import QApplication
+        from PySide6.QtWidgets import QApplication
 
         from gui.main_window import MainWindow
 
@@ -49,8 +49,11 @@ def run_headless(settings, manager, db, display):
     try:
         while True:
             engine.step()
-            total, _, free = manager.get_stats()
-            line = engine.problem or f"{free} of {total} spots are free"
+            stats = manager.get_stats()
+            line = (f"{stats.free} of {stats.total} spots are free" if engine.counts_valid
+                    else "No counts yet")
+            line += f", {stats.unknown} unknown" if stats.unknown else ""
+            line += f" | {engine.problem}" if engine.problem else ""
             if line != shown:
                 print(time.strftime("%H:%M:%S"), line, flush=True)
                 shown = line

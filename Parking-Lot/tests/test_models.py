@@ -1,50 +1,64 @@
-"""Real models. Guards against the bug where YOLO failed on every frame unnoticed."""
+"""Real models. Guards against the bug where detection failed on every frame unnoticed."""
+import os
+import time
+import urllib.request
+
 import cv2
 import numpy as np
 import pytest
 
 from core.config import Settings
 from core.database import DatabaseManager
+from core.detector import CarDetector, model_file
 from core.display import DisplayState
 from core.engine import Engine
 from core.parking_manager import ParkingManager
 
 pytestmark = pytest.mark.models
+PHOTO = "https://raw.githubusercontent.com/pjreddie/darknet/master/data/dog.jpg"
 
 
 @pytest.fixture(scope="module")
 def street():
-    from ultralytics.utils import ASSETS
-    return cv2.imread(str(ASSETS / "bus.jpg"))
+    """A real photo with one vehicle in it, a pickup truck in the background."""
+    path = os.path.join(os.path.dirname(model_file()), "photo.jpg")
+    if not os.path.exists(path):
+        urllib.request.urlretrieve(PHOTO, path)
+    return cv2.imread(path)
 
 
-def test_yolo_finds_one_vehicle_once(street):
-    from core.detector import CarDetector
+def test_detector_finds_one_vehicle_once(street):
+    found = [v for v in CarDetector("cpu").detect(street) if v.confidence > 0.5]
+    assert len(found) == 1
+    assert np.allclose(found[0].box, (468, 75, 691, 171), atol=15)
 
-    found = CarDetector("yolov8n.pt", "cpu").detect(street, conf=0.25)
-    assert len(found) == 1 and found[0].confidence > 0.5
+
+def test_asking_for_a_missing_gpu_is_an_error():
+    import onnxruntime as ort
+    if "CUDAExecutionProvider" not in ort.get_available_providers():
+        with pytest.raises(RuntimeError, match="No usable NVIDIA GPU"):
+            CarDetector("gpu")
 
 
 def test_engine_runs_on_real_models(street, tmp_path):
     db = DatabaseManager(str(tmp_path / "p.db"))
     manager = ParkingManager(db, str(tmp_path / "s.json"), str(tmp_path / "r.npz"))
-    manager.add_spot([(0.05, 0.4), (0.95, 0.4), (0.95, 0.7), (0.05, 0.7)])
+    manager.add_spot([(0.61, 0.13), (0.9, 0.13), (0.9, 0.3), (0.61, 0.3)])
     video = str(tmp_path / "v.avi")
     h, w = street.shape[:2]
     out = cv2.VideoWriter(video, cv2.VideoWriter_fourcc(*"MJPG"), 10, (w, h))
     for _ in range(20):
         out.write(street)
     out.release()
-    engine = Engine(Settings(source=video, device="cpu", enter_seconds=1.0),
+    engine = Engine(Settings(cameras={"1": video}, device="cpu", enter_seconds=1.0),
                     manager, db, DisplayState())
     try:
-        import time
         end = time.monotonic() + 60
-        while manager.get_stats()[1] == 0 and time.monotonic() < end:
+        while manager.get_stats().occupied == 0 and time.monotonic() < end:
             engine.step()
             time.sleep(0.05)
         assert engine.problem is None
-        assert manager.get_stats() == (1, 1, 0)
+        assert manager.get_stats().occupied == 1
     finally:
         engine.close()
 

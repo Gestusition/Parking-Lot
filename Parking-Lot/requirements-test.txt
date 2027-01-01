@@ -1,6 +1,6 @@
-# Enough for the fast tests: no PyTorch, no models.
+# Enough for the fast tests: no models.
 numpy
 opencv-python-headless
-PyQt6
+PySide6
 pytest
 pytest-playwright

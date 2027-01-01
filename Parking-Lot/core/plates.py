@@ -110,31 +110,34 @@ class PlateWorker:
         self._votes, self._plates, self._last = {}, {}, {}
         threading.Thread(target=self._run, daemon=True, name="plates").start()
 
-    def submit(self, frame, vehicles):
+    def submit(self, camera, frame, vehicles):
         now = time.monotonic()
         h, w = frame.shape[:2]
         with self._lock:
             for v in vehicles:
-                known = v.track_id is None or v.track_id in self._plates
-                if not known and now - self._last.get(v.track_id, -1e9) >= self.interval:
+                if v.track_id is None:
+                    continue
+                track = (camera, v.track_id)
+                if track in self._plates:
+                    self._last[track] = now
+                elif now - self._last.get(track, -1e9) >= self.interval:
                     x1, y1, x2, y2 = (int(c) for c in v.box)
                     crop = frame[max(0, y1):min(h, y2), max(0, x1):min(w, x2)]
                     if crop.size == 0:
                         continue
                     try:
-                        self._jobs.put_nowait((v.track_id, crop.copy()))
+                        self._jobs.put_nowait((track, crop.copy()))
                     except queue.Full:
                         break
-                    self._last[v.track_id] = now
-                elif v.track_id in self._plates:
-                    self._last[v.track_id] = now
+                    self._last[track] = now
             for track in [t for t, seen in self._last.items() if now - seen > self.forget_after]:
                 for store in (self._votes, self._plates, self._last):
                     store.pop(track, None)
 
-    def plate_of(self, track_id):
+    def plate_of(self, track):
+        """track is (camera, track id)."""
         with self._lock:
-            return self._plates.get(track_id)
+            return self._plates.get(track)
 
     def close(self):
         try:
