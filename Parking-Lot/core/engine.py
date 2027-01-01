@@ -1,16 +1,20 @@
 """Connects cameras, detector, parking logic and plates. Knows nothing about the GUI."""
 import time
 
+from core.alerts import AlertWatch
 from core.camera import CameraSource
 from core.config import Settings
 from core.parking_manager import View
+from core.photos import Photos
 from core.tracker import Tracker
 
+ENTRANCE = "Entrance"   # how the camera for plates is called in the window and in alerts
 FORGET_EVERY = 3600.0  # seconds between two rounds of deleting old plates
 
 
 class Engine:
-    def __init__(self, settings, manager, db, display=None, detector=None, plate_reader=None):
+    def __init__(self, settings, manager, db, display=None, detector=None, plate_reader=None,
+                 photos=None):
         self.settings, self.manager, self.db, self.display = settings, manager, db, display
         if detector is None:
             from core.detector import CarDetector
@@ -20,6 +24,7 @@ class Engine:
         self.calibrate_next = False
         self.pictures = {}           # camera -> (frame, vehicles), for the GUI
         self._done, self._last = {}, None
+        self.photos = photos or Photos()
         self._failed = {}            # camera -> why its last picture could not be examined
         manager.cameras = set(settings.cameras)
         # A track ends before its spot can become free, so that the next car in the
@@ -28,6 +33,7 @@ class Engine:
         self._trackers = {name: Tracker(max_gap=gap) for name in settings.cameras}
         self._forgot = None
         self._forget_old_plates()
+        self._watch = AlertWatch(db, settings) if db else None
         self.plates = self.gate = None
         devices = [f"vehicles on {getattr(detector, 'device', '?')}"]
         if settings.plates_enabled:
@@ -49,8 +55,25 @@ class Engine:
             self.gate = GateCamera(
                 Settings.parse_source(self.settings.gate_source),
                 reader or PlateReader(device=device),
-                lambda p: self.db.gate_event(p.text, p.confidence, p.needs_check))
+                self._passed)
         return getattr(plate_reader, "device", "?")
+
+    def _passed(self, plate):
+        """A vehicle drove through the entrance."""
+        photo, seen = None, self.gate.seen if self.gate else None
+        if seen and seen[1] and self.settings.photos_enabled:
+            frame, (x1, y1, x2, y2) = seen
+            w = x2 - x1
+            photo = self.photos.save(frame, (x1 - 2 * w, y1 - 3 * w, x2 + 2 * w, y2 + w / 2), 0,
+                                     plate=seen[1])
+        self.db.gate_event(plate.text, plate.confidence, plate.needs_check, photo, plate.others)
+
+    def _take_photos(self, camera, frame, vehicles):
+        """One picture of every vehicle, when it has parked."""
+        wanted = self.manager.without_photo(camera)
+        for v in vehicles:
+            if v.track_id in wanted:
+                self.manager.set_photo(wanted[v.track_id], self.photos.save(frame, v.box))
 
     def _forget_old_plates(self):
         """Also without plate reading: plates from before it was turned off must go too."""
@@ -58,6 +81,8 @@ class Engine:
         if self.db and (self._forgot is None or now - self._forgot >= FORGET_EVERY):
             self._forgot = now
             self.db.forget_old_plates(self.settings.plate_retention_days)
+            if not self.db.error:
+                self.photos.forget(self.db.photos())
 
     def step(self):
         """Process the newest picture of every camera. Returns the cameras that had one."""
@@ -87,6 +112,8 @@ class Engine:
                 # computer one round takes longer than the sign waits for a number.
                 self._update({name: View(vehicles, (w, h),
                                          frame if s.reference_fallback else None)})
+                if s.photos_enabled and self.db:
+                    self._take_photos(name, frame, vehicles)
                 if self.plates:
                     self.plates.submit(name, frame, vehicles)
             self.pictures[name] = (frame, vehicles)
@@ -97,6 +124,9 @@ class Engine:
             self.calibrate_next = False
         if self.plates:
             self.manager.set_plates(self.plates.plate_of)
+        if self._watch:
+            dead = self.down + ([ENTRANCE] if self.gate and not self.gate.camera.online else [])
+            self._watch.update(dead, {name: self.manager.get_stats(name) for name in self.cameras})
         error = next(iter(self._failed.values()), None)
         problems = [error or self._camera_problem() or self._plate_problem(),
                     self.db and self.db.error]
@@ -149,6 +179,8 @@ class Engine:
             self.gate.close()
         if self.plates:
             self.plates.close()
+        if self._watch:
+            self._watch.close()
         if self.display:
             self.display.clear()
 

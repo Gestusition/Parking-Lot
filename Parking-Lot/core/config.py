@@ -21,7 +21,11 @@ class Settings:
     leave_seconds: float = 4.0     # missing this long -> free
     plates_enabled: bool = True
     plate_retention_days: int = 30
+    photos_enabled: bool = True    # a picture of every parked vehicle, deleted with its plate
     reference_fallback: bool = False  # compare with an "empty" picture (toy setups)
+    alert_stay_hours: float = 8.0  # tell me when a vehicle stays longer; 0 = never
+    alert_full_percent: int = 95   # tell me when a camera's spaces are this full; 0 = never
+    theme: str = "light"           # light, dark or system
     display_host: str = "127.0.0.1"   # 0.0.0.0 to let other devices open the sign
     display_port: int = 8090
 
