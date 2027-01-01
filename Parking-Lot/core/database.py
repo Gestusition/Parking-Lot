@@ -1,6 +1,8 @@
 """SQLite storage: one row per parking session, one row per gate reading."""
 import sqlite3
 import threading
+import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 SCHEMA = """
@@ -35,10 +37,39 @@ class DatabaseManager:
         self._db.execute("PRAGMA journal_mode=WAL")
         with self._lock, self._db:
             self._db.executescript(SCHEMA)
+        # From here on a write that does not work waits in memory, and the cameras go on.
+        self._db.execute("PRAGMA busy_timeout=300")
+        self._waiting = deque(maxlen=10_000)
+        self._next_try = 0.0
+        self.error = None            # text for the status line, None when all is well
 
     def _write(self, sql, args=()):
-        with self._lock, self._db:
-            return self._db.execute(sql, args).rowcount
+        with self._lock:
+            self._waiting.append((sql, args))
+            if self.error is None:
+                self._save_waiting()
+
+    def retry(self, pause=2.0):
+        """Try again to store what is waiting. Call this often."""
+        with self._lock:
+            if self._waiting and time.monotonic() >= self._next_try:
+                self._save_waiting()
+                self._next_try = time.monotonic() + pause
+
+    def _save_waiting(self):
+        """Store the waiting writes in their order. The times in them are the original ones."""
+        while self._waiting:
+            try:
+                with self._db:
+                    self._db.execute(*self._waiting[0])
+            except (sqlite3.IntegrityError, sqlite3.ProgrammingError):
+                self._waiting.popleft()  # would fail every time
+                raise
+            except sqlite3.DatabaseError as e:  # locked, disk full, read only, damaged
+                self.error = f"The database cannot be written ({e}), {len(self._waiting)} entries wait"
+                return
+            self._waiting.popleft()
+        self.error = None
 
     def _read(self, sql, args=()):
         with self._lock:
@@ -49,6 +80,10 @@ class DatabaseManager:
         rows = self._read(
             "SELECT spot_id, plate, needs_check FROM sessions WHERE left_at IS NULL")
         return {spot: (plate, bool(check)) for spot, plate, check in rows}
+
+    def last_spot_id(self):
+        """The highest spot number that the history knows."""
+        return self._read("SELECT max(spot_id) FROM sessions")[0][0] or 0
 
     def enter(self, spot_id):
         self._write(
@@ -90,4 +125,7 @@ class DatabaseManager:
 
     def close(self):
         with self._lock:
+            self._save_waiting()
+            if self.error:
+                print(f"Warning, not stored: {self.error}", flush=True)
             self._db.close()

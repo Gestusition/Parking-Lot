@@ -5,6 +5,7 @@ from PySide6.QtCore import QThread, Signal
 
 class VideoThread(QThread):
     frame_ready = Signal(object, object)  # frame, vehicles of the selected camera
+    device = Signal(str)                  # where the models run
     status = Signal(str)                  # problem, or an empty text
     failed = Signal(str)
 
@@ -23,15 +24,19 @@ class VideoThread(QThread):
         except Exception as e:
             self.failed.emit(f"Could not start: {e}")
             return
+        self.device.emit(engine.device)
         shown = None
         try:
             while self._running:
                 started = time.monotonic()
                 new = engine.step()
                 camera = self.camera
-                if camera in engine.pictures and (camera in new or camera != shown):
-                    self.frame_ready.emit(*engine.pictures[camera])
-                    shown = camera
+                down = camera in engine.down
+                if camera in engine.pictures and (camera in new or (camera, down) != shown):
+                    frame, vehicles = engine.pictures[camera]
+                    # An old picture must not look like a live one.
+                    self.frame_ready.emit(*((frame // 3, []) if down else (frame, vehicles)))
+                    shown = camera, down
                 self.status.emit(engine.problem or "")
                 time.sleep(max(self._pause - (time.monotonic() - started), 0.005))
         except Exception as e:
@@ -47,6 +52,6 @@ class VideoThread(QThread):
         if self.engine:
             self.engine.calibrate_next = True
 
-    def stop(self):
+    def ask_to_stop(self):
+        """The signal `finished` follows when the cameras are closed."""
         self._running = False
-        self.wait()

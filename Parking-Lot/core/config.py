@@ -2,6 +2,8 @@
 import json
 import os
 import re
+import shutil
+import time
 from dataclasses import asdict, dataclass, field, fields, MISSING
 
 
@@ -29,11 +31,12 @@ class Settings:
         return int(text) if text.isdigit() else text
 
     @classmethod
-    def load(cls, path):
-        if not os.path.exists(path):
+    def load(cls, path, notices=None):
+        """Read the settings. Problems go to the list `notices`, and never stop the program."""
+        notices = [] if notices is None else notices
+        data = read_json(path, lambda d: isinstance(d, dict), notices)
+        if data is None:
             return cls()
-        with open(path, encoding="utf-8") as f:
-            data = json.load(f)
         if "source" in data and "cameras" not in data:  # file from a one-camera version
             data["cameras"] = {"1": data["source"]}
         values = {}
@@ -41,7 +44,10 @@ class Settings:
             if f.name in data:
                 # A hand-edited file may say 4 instead of 4.0, or 0 instead of "0".
                 kind = type(f.default_factory() if f.default is MISSING else f.default)
-                values[f.name] = kind(data[f.name])
+                try:
+                    values[f.name] = _convert(data[f.name], kind)
+                except (TypeError, ValueError):
+                    notices.append(f"{path}: '{f.name}' is not valid, using the default.")
         return cls(**values)
 
     @staticmethod
@@ -66,9 +72,58 @@ class Settings:
         write_json(path, asdict(self))
 
 
+def _convert(value, kind):
+    if kind is bool and not isinstance(value, bool):
+        # bool("false") would be True
+        value = {"true": True, "false": False, "1": True, "0": False}.get(str(value).lower())
+        if value is None:
+            raise ValueError
+    if kind is dict and not (isinstance(value, dict) and value):
+        raise ValueError
+    if value is None:
+        raise ValueError
+    return kind(value)
+
+
+def read_json(path, valid, notices):
+    """Return the content of a file, or None without one.
+
+    A damaged file is kept under another name, and the copy from before the last
+    save is used instead.
+    """
+    for source in (path, f"{path}.bak"):
+        if not os.path.exists(source):
+            if source == path:
+                return None
+            continue
+        try:
+            with open(source, encoding="utf-8") as f:
+                data = json.load(f)
+            if not valid(data):
+                raise ValueError
+        except ValueError:  # includes damaged JSON and damaged UTF-8
+            if source == path:
+                aside = f"{path}.broken-{time.strftime('%Y%m%d-%H%M%S')}"
+                os.replace(path, aside)
+                notices.append(f"{path} is damaged. It is kept as {aside}.")
+            continue
+        if source != path:
+            shutil.copyfile(source, path)
+            notices.append(f"{path} was restored from the copy before the last save.")
+        return data
+    return None
+
+
 def write_json(path, data):
-    """Write through a temporary file so that a crash cannot leave half a file."""
+    """Write through a temporary file so that a crash cannot leave half a file.
+
+    The previous version stays as a .bak file.
+    """
     tmp = f"{path}.tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(data, f, indent=2, ensure_ascii=False)
+        f.flush()
+        os.fsync(f.fileno())
+    if os.path.exists(path):
+        shutil.copyfile(path, f"{path}.bak")
     os.replace(tmp, path)

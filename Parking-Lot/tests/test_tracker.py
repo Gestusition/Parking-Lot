@@ -1,3 +1,5 @@
+import pytest
+
 from core.detector import Vehicle, _parts
 from core.tracker import Tracker
 
@@ -11,19 +13,26 @@ def ids(vehicles):
 
 
 def test_ids_follow_moving_cars_and_survive_a_gap():
-    t = Tracker(max_missed=3)
-    assert ids(t.update([car(0), car(300)])) == [1, 2]
-    assert ids(t.update([car(320), car(20)])) == [2, 1]
-    t.update([car(40)])
-    assert ids(t.update([car(60), car(320)])) == [1, 2]
+    t = Tracker(max_gap=3)
+    assert ids(t.update([car(0), car(300)], 0)) == [1, 2]
+    assert ids(t.update([car(320), car(20)], 1)) == [2, 1]
+    t.update([car(40)], 2)
+    assert ids(t.update([car(60), car(320)], 3)) == [1, 2]
 
 
-def test_a_new_car_gets_a_new_id():
-    t = Tracker(max_missed=1)
-    t.update([car(0)])
-    for _ in range(3):
-        t.update([])
-    assert ids(t.update([car(0)])) == [2]
+@pytest.mark.parametrize("pause", [0.2, 1, 3])
+def test_a_new_car_gets_a_new_id_at_any_speed(pause):
+    t, now = Tracker(max_gap=2), 0
+    t.update([car(0)], now)
+    while now < 4:
+        now += pause
+        t.update([], now)
+    assert ids(t.update([car(0)], now + pause)) == [2]
+
+
+def test_slow_looks_do_not_lose_a_parked_car():
+    t = Tracker(max_gap=2)
+    assert [ids(t.update([car(0)], now)) for now in (0, 3, 6)] == [[1]] * 3
 
 
 def test_parts_cover_the_whole_picture_and_overlap():

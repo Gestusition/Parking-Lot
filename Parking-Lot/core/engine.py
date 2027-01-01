@@ -6,6 +6,8 @@ from core.config import Settings
 from core.parking_manager import View
 from core.tracker import Tracker
 
+FORGET_EVERY = 3600.0  # seconds between two rounds of deleting old plates
+
 
 class Engine:
     def __init__(self, settings, manager, db, display=None, detector=None, plate_reader=None):
@@ -18,29 +20,55 @@ class Engine:
         self.calibrate_next = False
         self.pictures = {}           # camera -> (frame, vehicles), for the GUI
         self._done, self._last = {}, None
-        self._trackers = {name: Tracker() for name in settings.cameras}
+        self._failed = {}            # camera -> why its last picture could not be examined
+        manager.cameras = set(settings.cameras)
+        # A track ends before its spot can become free, so that the next car in the
+        # spot is never taken for the one before.
+        gap = min(2.0, settings.leave_seconds / 2)
+        self._trackers = {name: Tracker(max_gap=gap) for name in settings.cameras}
+        self._forgot = None
+        self._forget_old_plates()
         self.plates = self.gate = None
+        devices = [f"vehicles on {getattr(detector, 'device', '?')}"]
         if settings.plates_enabled:
-            self._start_plates(plate_reader)
+            devices.append(f"plates on {self._start_plates(plate_reader)}")
+        self.device = ", ".join(devices)
+        if settings.device == "auto" and "cpu" in self.device and _cuda_installed():
+            self.device += " (the graphics card could not be used)"
         self.cameras = {name: CameraSource(Settings.parse_source(source)).start()
                         for name, source in settings.cameras.items()}
 
     def _start_plates(self, reader):
+        """Returns the device that reads the plates."""
         from core.plates import GateCamera, PlateReader, PlateWorker
 
-        self.db.forget_old_plates(self.settings.plate_retention_days)
-        self.plates = PlateWorker(reader or PlateReader())
+        device = self.settings.device
+        plate_reader = reader or PlateReader(device=device)
+        self.plates = PlateWorker(plate_reader)
         if self.settings.gate_source:
             self.gate = GateCamera(
-                Settings.parse_source(self.settings.gate_source), reader or PlateReader(),
+                Settings.parse_source(self.settings.gate_source),
+                reader or PlateReader(device=device),
                 lambda p: self.db.gate_event(p.text, p.confidence, p.needs_check))
+        return getattr(plate_reader, "device", "?")
+
+    def _forget_old_plates(self):
+        """Also without plate reading: plates from before it was turned off must go too."""
+        now = time.monotonic()
+        if self.db and (self._forgot is None or now - self._forgot >= FORGET_EVERY):
+            self._forgot = now
+            self.db.forget_old_plates(self.settings.plate_retention_days)
 
     def step(self):
         """Process the newest picture of every camera. Returns the cameras that had one."""
         s = self.settings
-        online = {name for name, camera in self.cameras.items() if camera.online}
-        views, error = {}, None
-        for name in sorted(online):
+        self._forget_old_plates()
+        if self.db:
+            self.db.retry()
+        new = set()
+        for name in sorted(self.cameras):
+            if not self.cameras[name].online:
+                continue
             seq, frame = self.cameras[name].read()
             if frame is None or seq == self._done.get(name):
                 continue
@@ -49,39 +77,53 @@ class Engine:
                 vehicles = self._trackers[name].update(self.detector.detect(frame, conf=s.confidence))
             except Exception as e:
                 # Never treat a failure as "no vehicles": a full lot would look empty.
-                error = f"Detection is not working: {e}"
-                online.discard(name)
+                self._failed[name] = f"Detection is not working: {e}"
                 vehicles = []
             else:
                 h, w = frame.shape[:2]
-                views[name] = View(vehicles, (w, h), frame if s.reference_fallback else None)
+                self._failed.pop(name, None)
+                new.add(name)
+                # At once and not after the last camera: with many cameras on a slow
+                # computer one round takes longer than the sign waits for a number.
+                self._update({name: View(vehicles, (w, h),
+                                         frame if s.reference_fallback else None)})
                 if self.plates:
                     self.plates.submit(name, frame, vehicles)
             self.pictures[name] = (frame, vehicles)
-        if error:
-            online -= set(self.cameras) - set(views)  # the others would fail as well
-        now = time.monotonic()
-        dt = now - self._last if self._last is not None else 0.0
-        if views or not online:
-            self._last = now
-            self.manager.update(views, dt, online=online, min_overlap=s.min_overlap,
-                                enter_seconds=s.enter_seconds, leave_seconds=s.leave_seconds)
+        if not new:
+            self._update({})
         if self.calibrate_next and self.pictures:
             self.manager.calibrate({name: frame for name, (frame, _) in self.pictures.items()})
             self.calibrate_next = False
         if self.plates:
             self.manager.set_plates(self.plates.plate_of)
-        self.problem = error or self._camera_problem() or self._plate_problem()
+        error = next(iter(self._failed.values()), None)
+        problems = [error or self._camera_problem() or self._plate_problem(),
+                    self.db and self.db.error]
+        self.problem = " | ".join(filter(None, problems)) or None
+        return new
+
+    def _update(self, views):
+        s, now = self.settings, time.monotonic()
+        dt = now - self._last if self._last is not None else 0.0
+        self._last = now
+        online = {name for name, camera in self.cameras.items() if camera.online}
+        self.manager.update(views, dt, online=online - set(self._failed), min_overlap=s.min_overlap,
+                            enter_seconds=s.enter_seconds, leave_seconds=s.leave_seconds)
         if self.display:
             stats = self.manager.get_stats()
             if self.counts_valid:
                 self.display.publish(stats.total, stats.free)
             else:
                 self.display.clear()
-        return set(views)
+
+    @property
+    def down(self):
+        """Names of the cameras that do not work now."""
+        return [name for name, camera in self.cameras.items() if not camera.online]
 
     def _camera_problem(self):
-        down = [name for name, camera in self.cameras.items() if not camera.online]
+        down = self.down
         return f"Camera offline, reconnecting: {', '.join(down)}" if down else None
 
     def _plate_problem(self):
@@ -96,6 +138,11 @@ class Engine:
         return stats.total > stats.unknown
 
     def close(self):
+        # First ask all of them, then wait. One after the other takes 5 seconds each.
+        for camera in self.cameras.values():
+            camera.stop(wait=False)
+        if self.gate:
+            self.gate.ask_to_stop()
         for camera in self.cameras.values():
             camera.stop()
         if self.gate:
@@ -104,3 +151,10 @@ class Engine:
             self.plates.close()
         if self.display:
             self.display.clear()
+
+
+def _cuda_installed():
+    """True when the packages for NVIDIA are installed, whether they work or not."""
+    import onnxruntime as ort
+
+    return "CUDAExecutionProvider" in ort.get_available_providers()

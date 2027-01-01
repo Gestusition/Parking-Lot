@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from core.detector import Vehicle
-from core.plates import GateLog, PlateVote, PlateWorker, as_turkish
+from core.plates import GateLog, PlateVote, PlateWorker, Reading, as_turkish, owner
 
 
 @pytest.mark.parametrize("text, expected", [
@@ -69,7 +69,7 @@ def test_worker_does_not_block_and_survives_errors():
             time.sleep(0.05)
             if self.calls == 1:
                 raise RuntimeError("boom")
-            return [("34ABC123", 0.9)]
+            return [Reading("34ABC123", 0.9)]
 
     worker = PlateWorker(Reader(), interval=0)
     frame, car = np.zeros((100, 100, 3), np.uint8), Vehicle((0, 0, 90, 90), 0.9, 7)
@@ -79,3 +79,56 @@ def test_worker_does_not_block_and_survives_errors():
     assert wait_for(lambda: worker.submit("1", frame, [car]) or worker.plate_of(("1", 7)))
     assert worker.plate_of(("1", 7)).text == "34ABC123"
     worker.close()
+
+
+def test_plate_goes_to_the_vehicle_it_is_on():
+    cars = {"a": (0, 0, 100, 100), "b": (60, 0, 160, 100)}
+    assert owner((40, 70, 75, 80), cars) == "a"    # also inside the box of b
+    assert owner((90, 70, 125, 80), cars) == "b"
+    behind = {"front": (0, 50, 100, 150), "back": (10, 0, 90, 70)}
+    assert owner((40, 52, 60, 60), behind) == "back"
+    assert owner((200, 200, 210, 210), cars) is None
+
+
+def test_neighbour_with_a_hidden_plate_gets_none():
+    class Reader:
+        def read(self, image):
+            # One plate, at x 45 to 75 of the whole picture.
+            left = 0 if image.shape[1] == 100 else 40
+            return [Reading("34ABC123", 0.9, (45 - left, 80, 75 - left, 90))]
+
+    worker = PlateWorker(Reader(), interval=0)
+    frame = np.zeros((100, 200, 3), np.uint8)
+    cars = [Vehicle((0, 0, 100, 100), 0.9, 1), Vehicle((40, 0, 190, 100), 0.9, 2)]
+    assert wait_for(lambda: worker.submit("1", frame, cars) or worker.plate_of(("1", 1)))
+    for _ in range(20):
+        worker.submit("1", frame, cars)
+        time.sleep(0.01)
+    assert worker.plate_of(("1", 2)) is None
+    worker.close()
+
+
+def test_every_car_gets_its_turn():
+    class Reader:
+        def read(self, image):
+            time.sleep(0.005)
+            seen[image.shape[1]] = seen.get(image.shape[1], 0) + 1
+            return []
+
+    seen = {}
+    worker = PlateWorker(Reader(), interval=0)
+    frame = np.zeros((100, 200, 3), np.uint8)
+    cars = [Vehicle((0, 0, 50 + i, 90), 0.9, i) for i in range(30)]
+    assert wait_for(lambda: worker.submit("1", frame, cars) or len(seen) == 30)
+    worker.close()
+
+
+def test_gate_logs_a_waiting_car_once_and_a_similar_plate_too():
+    seen = []
+    log = GateLog(lambda p: seen.append(p.text))
+    for start in (0, 4, 9):  # cannot be read for some seconds in between
+        for i in range(5):
+            log.reading("06KL4567", 0.9, start + i * 0.1, (500, 300, 600, 330))
+    for i in range(5):       # the next car is further away
+        log.reading("06KL4568", 0.9, 10 + i * 0.1, (100, 50, 150, 65))
+    assert seen == ["06KL4567", "06KL4568"]

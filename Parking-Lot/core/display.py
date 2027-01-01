@@ -1,5 +1,6 @@
 """Small web page for the sign at the entrance. It shows counts only, no plates."""
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -45,6 +46,8 @@ class DisplayState:
 class DisplayServer:
     def __init__(self, state, host="127.0.0.1", port=8090):
         class Handler(BaseHTTPRequestHandler):
+            timeout = 10  # seconds; half-sent requests must not pile up
+
             def do_GET(self):
                 if self.path == "/":
                     kind, body = "text/html; charset=utf-8", PAGE
@@ -63,7 +66,11 @@ class DisplayServer:
             def log_message(self, *args):
                 pass
 
-        self._server = ThreadingHTTPServer((host, port), Handler)
+        class Server(ThreadingHTTPServer):
+            # On Windows this would let two copies of the program share the port.
+            allow_reuse_address = os.name != "nt"
+
+        self._server = Server((host, port), Handler)
         self.port = self._server.server_address[1]
         threading.Thread(target=self._server.serve_forever, daemon=True, name="display").start()
 

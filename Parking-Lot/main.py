@@ -17,13 +17,21 @@ def main():
     from core.display import DisplayServer, DisplayState
     from core.parking_manager import ParkingManager
 
-    settings = Settings.load("settings.json")
+    notices = []
+    settings = Settings.load("settings.json", notices)
     db = DatabaseManager("parking.db")
     manager = ParkingManager(db)
-    manager.load()
+    manager.load(notices)
     display = DisplayState()
-    server = DisplayServer(display, settings.display_host, settings.display_port)
-    print(f"Entrance sign: http://localhost:{server.port}/")
+    try:
+        server = DisplayServer(display, settings.display_host, settings.display_port)
+        print(f"Entrance sign: http://localhost:{server.port}/")
+    except OSError as e:
+        server = None
+        notices.append(f"The entrance sign does not work, port {settings.display_port} "
+                       f"cannot be used ({e.strerror}). Is the program open twice?")
+    for notice in notices:
+        print(notice, flush=True)
     try:
         if args.headless:
             return run_headless(settings, manager, db, display)
@@ -32,11 +40,12 @@ def main():
         from gui.main_window import MainWindow
 
         app = QApplication(sys.argv[:1])
-        window = MainWindow(settings, "settings.json", manager, db, display)
+        window = MainWindow(settings, "settings.json", manager, db, display, notices)
         window.show()
         return app.exec()
     finally:
-        server.close()
+        if server:
+            server.close()
         db.close()
 
 
@@ -44,7 +53,7 @@ def run_headless(settings, manager, db, display):
     from core.engine import Engine
 
     engine = Engine(settings, manager, db, display)
-    print(f"Running on {engine.detector.device}. Press Ctrl+C to stop.")
+    print(f"Running: {engine.device}. Press Ctrl+C to stop.")
     shown = None
     try:
         while True:

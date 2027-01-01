@@ -2,8 +2,8 @@ import cv2
 import numpy as np
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QImage, QPixmap
-from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
-                               QPushButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QInputDialog, QLabel, QMainWindow,
+                               QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from gui.settings_dialog import SettingsDialog
 from gui.video_thread import VideoThread
@@ -11,14 +11,16 @@ from gui.video_thread import VideoThread
 VIEW = (960, 540)
 GREEN, RED, YELLOW, BLUE = (80, 200, 60), (60, 60, 230), (0, 255, 255), (230, 160, 60)
 GREY = (160, 160, 160)
+DELETE, KEEP = "Delete these spots", "Keep them for later"
 
 
 class MainWindow(QMainWindow):
-    def __init__(self, settings, settings_path, manager, db, display):
+    def __init__(self, settings, settings_path, manager, db, display, notices=()):
         super().__init__()
         self.settings, self.settings_path = settings, settings_path
         self.manager, self.db, self.display = manager, db, display
         self.thread = None
+        self._stopping = self._then = None  # a thread that closes its cameras, what follows
         self.mode = None              # None, "add" or "delete"
         self.points = []
         self.image_rect = None        # where the picture sits inside the label
@@ -34,6 +36,8 @@ class MainWindow(QMainWindow):
         self.message = QLabel()
         self.message.setStyleSheet("color:#c0392b;padding:0 6px")
         self.message.setWordWrap(True)
+        self.message.setText("\n".join(notices))
+        self.device = QLabel()        # says when the models run on the slower CPU
 
         # Which camera to show, and which spot the next 4 clicks describe.
         self.camera_box, self.link_box = QComboBox(), QComboBox()
@@ -61,7 +65,7 @@ class MainWindow(QMainWindow):
         body = QWidget()
         layout = QVBoxLayout(body)
         layout.addLayout(top)
-        for w in (self.video, self.counts, self.message):
+        for w in (self.video, self.counts, self.message, self.device):
             layout.addWidget(w)
         layout.addLayout(row)
         self.setCentralWidget(body)
@@ -96,13 +100,13 @@ class MainWindow(QMainWindow):
     # --- running ---------------------------------------------------------
 
     def set_running(self, running):
-        self.buttons["start"].setEnabled(not running)
+        self.buttons["start"].setEnabled(not running and not self._stopping)
         for name in ("stop", "add", "delete"):
             self.buttons[name].setEnabled(running)
         self.buttons["calibrate"].setEnabled(running and self.settings.reference_fallback)
 
     def start_video(self):
-        if self.thread:
+        if self.thread or self._stopping:
             return
         self.message.setText("Loading the models...")
         self.thread = VideoThread(self.settings, self.manager, self.db, self.display,
@@ -110,19 +114,40 @@ class MainWindow(QMainWindow):
         self.thread.frame_ready.connect(self.show_frame)
         self.thread.status.connect(self.show_status)
         self.thread.failed.connect(self.on_failed)
+        self.thread.device.connect(lambda text: self.device.setText(f"Running: {text}"))
         self.thread.start()
         self.set_running(True)
 
-    def stop_video(self):
+    def stop_video(self, then=None):
+        """Stop without freezing the window. then() runs when the cameras are closed."""
         if self.thread:
-            self.thread.stop()
-            self.thread = None
+            self._stopping, self.thread = self.thread, None
+            self._then = then
+            self._stopping.finished.connect(self.stopped)
+            self._stopping.ask_to_stop()
+            if self._stopping.isFinished():  # ended before the line above
+                self.stopped()
+        elif self._stopping:
+            self._then = then or self._then
+        elif then:
+            then()
+        self.device.clear()
         self.set_mode(None)
         self.set_running(False)
         self.show_counts(False)
         self.image_rect = None
         self.video.clear()
+        self.video.setText("Stopping..." if self._stopping else "Stopped")
+
+    def stopped(self):
+        if not self._stopping:
+            return
+        self._stopping.wait()
+        then, self._stopping, self._then = self._then, None, None
+        self.set_running(False)
         self.video.setText("Stopped")
+        if then:
+            then()
 
     def on_failed(self, text):
         self.stop_video()
@@ -133,12 +158,34 @@ class MainWindow(QMainWindow):
         if not dialog.exec():
             return
         was_running = self.thread is not None
-        self.stop_video()
-        self.settings = dialog.result_settings()
-        self.settings.save(self.settings_path)
-        self.list_cameras()
-        if was_running:
-            self.start_video()
+        settings = dialog.result_settings()
+
+        def apply():
+            self.settings = settings
+            self.settings.save(self.settings_path)
+            self.place_lost_spots()
+            self.list_cameras()
+            if was_running:
+                self.start_video()
+
+        self.stop_video(then=apply)
+
+    def place_lost_spots(self):
+        """Spots of a renamed or removed camera cannot be seen or deleted. Ask about them."""
+        for name, count in self.manager.cameras_of_spots().items():
+            if name in self.settings.cameras:
+                continue
+            moves = {f"Move them to camera '{c}'": c for c in self.settings.cameras}
+            answer, ok = QInputDialog.getItem(
+                self, "Camera is gone", f"{count} spots are drawn on camera '{name}', which is "
+                "no longer in the settings.", [*moves, DELETE, KEEP], 0, False)
+            if not ok or answer == KEEP:
+                continue
+            if answer == DELETE:
+                self.manager.delete_spots_of(name)
+            else:
+                self.manager.move_spots(name, moves[answer])
+            self.manager.save()
 
     def calibrate(self):
         question = QMessageBox.question(
@@ -147,7 +194,10 @@ class MainWindow(QMainWindow):
             self.thread.calibrate()
 
     def closeEvent(self, event):
+        self.hide()  # closing the cameras can take seconds
         self.stop_video()
+        if self._stopping:
+            self._stopping.wait()
         super().closeEvent(event)
 
     # --- drawing spots -----------------------------------------------------
