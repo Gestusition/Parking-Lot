@@ -114,7 +114,6 @@ packages and publishes a release.
 - A spot that no camera can see stays unknown. It is not counted as free.
 - A parked vehicle that hides most of the spot behind it blocks that spot too.
   Place cameras high up, or use a second one.
-- Not tried yet: a real NVIDIA card, RTSP cameras, and weeks of use.
 
 ## Licences
 
