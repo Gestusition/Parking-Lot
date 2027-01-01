@@ -65,6 +65,13 @@ class Photos:
                     pass
 
 
+def widen(box, shape=1.4):
+    """A box that is not narrower than the pictures in the window, with the same centre."""
+    x1, y1, x2, y2 = box
+    more = max(0.0, (y2 - y1) * shape - (x2 - x1)) / 2
+    return x1 - more, y1, x2 + more, y2
+
+
 def cut(frame, box, margin):
     """The part of the picture in the box, with some of what is around it."""
     h, w = frame.shape[:2]

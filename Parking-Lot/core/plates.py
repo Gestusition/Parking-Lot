@@ -34,9 +34,8 @@ def clean(text):
 
 
 def pretty(text):
-    """34ABC123 -> 34 ABC 123. A plate in another format stays as it is."""
-    parts = re.fullmatch(r"(\d{2})([A-Z]{1,3})(\d{2,5})", text or "")
-    return " ".join(parts.groups()) if parts and TURKISH.fullmatch(text) else text or ""
+    """34ABC123 -> 34 ABC 123, for people to read. Plates of other countries too."""
+    return re.sub(r"(?<=\d)(?=[A-Z])|(?<=[A-Z])(?=\d)", " ", text or "")
 
 
 def as_turkish(text):

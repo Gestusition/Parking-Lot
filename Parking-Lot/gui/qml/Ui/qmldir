@@ -1,0 +1,24 @@
+module Ui
+singleton Theme 1.0 Theme.qml
+Btn 1.0 Btn.qml
+CarsChart 1.0 CarsChart.qml
+Empty 1.0 Empty.qml
+Fact 1.0 Fact.qml
+Field 1.0 Field.qml
+Head 1.0 Head.qml
+Hint 1.0 Hint.qml
+Icon 1.0 Icon.qml
+LatestList 1.0 LatestList.qml
+Pick 1.0 Pick.qml
+Plate 1.0 Plate.qml
+PlateInput 1.0 PlateInput.qml
+Pop 1.0 Pop.qml
+Scroll 1.0 Scroll.qml
+Segmented 1.0 Segmented.qml
+Stepper 1.0 Stepper.qml
+Tag 1.0 Tag.qml
+Thumb 1.0 Thumb.qml
+Toggle 1.0 Toggle.qml
+Txt 1.0 Txt.qml
+Key 1.0 Key.qml
+Car 1.0 Car.qml

@@ -39,7 +39,7 @@ def plan(spots, rows=(), aspect=16 / 9):
     bays, roads, top, before = [], [], 0.0, None
     for line in lines:
         ids = sorted(line["ids"], key=lambda i: place[i][0])
-        touching = before and line["y"] - before["y"] < 0.6 * (line["deep"] + before["deep"])
+        touching = before is not None and line["y"] - before["y"] < 0.6 * (line["deep"] + before["deep"])
         if before and not touching:
             roads.append({"y": top + ROAD / 2})
             top += ROAD
@@ -50,13 +50,18 @@ def plan(spots, rows=(), aspect=16 / 9):
             # A gap in the picture, such as an island, stays a gap in the plan.
             x += 0.0 if last_x is None else max(BAY, round((at - last_x) / max(step, 1e-6)) * BAY)
             last_x = at
-            bays.append({"id": i, "x": x, "y": top, "up": not touching, "start": xs[0]})
+            bays.append({"id": i, "x": x, "y": top, "line": line, "start": xs[0]})
         line["first"], line["step"] = xs[0], step
+        # Where the cars cannot leave: at the top, or in the middle of two touching rows.
+        line["up"] = True
+        if touching and before["up"]:
+            before["up"] = False
         top += DEPTH
         before = line
     _align(bays, lines)
     return {"width": max(b["x"] for b in bays) + BAY, "height": top,
-            "bays": [{k: b[k] for k in ("id", "x", "y", "up")} for b in bays], "roads": roads}
+            "bays": [{"id": b["id"], "x": b["x"], "y": b["y"], "up": b["line"]["up"]} for b in bays],
+            "roads": roads}
 
 
 def _direction(shapes, groups):

@@ -1,5 +1,6 @@
 """Numbers for the charts. Everything comes from the visits in the database."""
 import csv
+from collections import Counter
 from datetime import datetime, time, timedelta
 
 from core.plates import pretty
@@ -37,34 +38,36 @@ def curve(visits, start, end, minutes=15):
 
 def heat(visits, days, total, now):
     """How full it was: {weekday: [percent or None for 24 hours]}, the average of the days."""
-    filled, hours = {}, {}
-    for day in days:
-        start = midnight(day)
-        row = filled.setdefault(day.weekday(), [0.0] * 24)
-        seen = hours.setdefault(day.weekday(), [0.0] * 24)
-        today = [(a, b) for a, b in visits if a < start + timedelta(hours=25) and b > start]
-        for h in range(24):
-            a = datetime.combine(day, time(h)).astimezone()
-            b = min(a + timedelta(hours=1), now)
-            if b <= a:
-                continue
-            seen[h] += (b - a).total_seconds()
-            row[h] += sum(max(0.0, (min(b, y) - max(a, x)).total_seconds()) for x, y in today)
-    return {d: [min(100.0, 100 * filled[d][h] / hours[d][h] / total) if hours[d][h] and total
-                else None for h in range(24)] for d in filled}
+    begin, end = midnight(days[0]), min(now, midnight(days[-1] + timedelta(days=1)))
+    table = {day.weekday(): [None] * 24 for day in days}
+    open_for, filled = Counter(), Counter()     # (weekday, hour) -> seconds
+    for store, spans_ in ((open_for, [(begin, end)]), (filled, visits)):
+        for a, b in spans_:
+            at, b = max(a, begin), min(b, end)
+            while at < b:
+                # As a length of time, so that the day the clock changes is right too.
+                rest = 3600 - at.minute * 60 - at.second - at.microsecond / 1e6
+                following = datetime.fromtimestamp(at.timestamp() + rest).astimezone()
+                store[at.weekday(), at.hour] += (min(following, b) - at).total_seconds()
+                at = following
+    for (weekday, hour), seconds in open_for.items():
+        if total:
+            table[weekday][hour] = min(100.0, 100 * filled[weekday, hour] / seconds / total)
+    return table
 
 
 def report(sessions, before, first, last, total, now):
     """The report for the days first to last. before: the visits of the same time before it."""
     days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
     begin, end = midnight(first), midnight(last + timedelta(days=1))
-    came = [s for s in sessions if begin <= moment(s["entered_at"]) < end]
     visits = spans(sessions, now)
+    here = [(s, a, b) for s, (a, b) in zip(sessions, visits) if begin <= a < end]
+    came = [s for s, _, _ in here]
+    per_day = Counter(a.date() for _, a, _ in here)
     table = heat(visits, days, total, now)
     busiest = max(((v, d, h) for d, row in table.items() for h, v in enumerate(row) if v),
                   default=None)
-    done = [(b - a).total_seconds() / 3600 for s, (a, b) in zip(came, spans(came, now))
-            if s["left_at"]]
+    done = [(b - a).total_seconds() / 3600 for s, a, b in here if s["left_at"]]
     stays = [0] * len(STAYS)
     for hours in done:
         stays[next(i for i, (_, limit) in enumerate(STAYS) if hours < limit)] += 1
@@ -78,8 +81,7 @@ def report(sessions, before, first, last, total, now):
         "plates_read": round(100 * read / len(came)) if came else None,
         "unread": len(came) - read,
         "heat": [{"weekday": d, "values": table[d]} for d in sorted(table)],
-        "days": [{"day": day, "count": sum(moment(s["entered_at"]).date() == day for s in came)}
-                 for day in days],
+        "days": [{"day": day, "count": per_day[day]} for day in days],
         "stays": [{"name": name, "percent": round(100 * n / len(done)) if done else 0}
                   for (name, _), n in zip(STAYS, stays)],
     }

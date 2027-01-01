@@ -5,7 +5,7 @@ from core.alerts import AlertWatch
 from core.camera import CameraSource
 from core.config import Settings
 from core.parking_manager import View
-from core.photos import Photos
+from core.photos import Photos, widen
 from core.tracker import Tracker
 
 ENTRANCE = "Entrance"   # how the camera for plates is called in the window and in alerts
@@ -73,7 +73,7 @@ class Engine:
         wanted = self.manager.without_photo(camera)
         for v in vehicles:
             if v.track_id in wanted:
-                self.manager.set_photo(wanted[v.track_id], self.photos.save(frame, v.box))
+                self.manager.set_photo(wanted[v.track_id], self.photos.save(frame, widen(v.box)))
 
     def _forget_old_plates(self):
         """Also without plate reading: plates from before it was turned off must go too."""

@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS alerts (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_open_alert ON alerts(kind, subject) WHERE ended_at IS NULL;
 CREATE INDEX IF NOT EXISTS sessions_entered ON sessions(entered_at);
+CREATE INDEX IF NOT EXISTS sessions_left ON sessions(left_at);
+CREATE INDEX IF NOT EXISTS gate_events_seen ON gate_events(seen_at);
 """
 # Columns that came later. A database from an older version gets them when it is opened.
 NEW_COLUMNS = {
@@ -105,6 +107,11 @@ class DatabaseManager:
                 return
             self._waiting.popleft()
         self.error = None
+
+    @property
+    def version(self):
+        """Another number after every change, to know cheaply whether anything is new."""
+        return self._db.total_changes
 
     def _read(self, sql, args=()):
         with self._lock:
