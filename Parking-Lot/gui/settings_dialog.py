@@ -1,43 +1,63 @@
-from PyQt6.QtWidgets import QDialog, QVBoxLayout, QLabel, QLineEdit, QPushButton, QFormLayout
+from dataclasses import replace
+
+from PyQt6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+                             QFormLayout, QLineEdit, QSpinBox, QVBoxLayout)
+
+FIELDS = [
+    ("source", "Camera (number, file or RTSP URL)", None),
+    ("gate_source", "Gate camera for plates (optional)", None),
+    ("device", "Device (auto, cpu, 0)", None),
+    ("confidence", "Detection confidence", (0.05, 0.95, 0.05)),
+    ("min_overlap", "Minimum overlap with a spot", (0.05, 0.95, 0.05)),
+    ("enter_seconds", "Seconds until occupied", (0.5, 60, 0.5)),
+    ("leave_seconds", "Seconds until free", (0.5, 60, 0.5)),
+    ("process_fps", "Processed frames per second", (1, 30, 1)),
+    ("plates_enabled", "Read plates", None),
+    ("plate_retention_days", "Delete plates after (days)", (1, 365)),
+    ("reference_fallback", "Also compare with the empty picture (toy setups)", None),
+]
+
 
 class SettingsDialog(QDialog):
-    def __init__(self, parent=None):
+    def __init__(self, settings, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Settings")
-        self.setMinimumSize(300, 200)
-        
-        self.layout = QVBoxLayout(self)
-        self.form_layout = QFormLayout()
-        
-        self.camera_source_input = QLineEdit("0")
-        self.form_layout.addRow("Camera Source (ID or Path):", self.camera_source_input)
-        
-        self.conf_input = QLineEdit("0.20")
-        self.form_layout.addRow("Detection Confidence (0.0-1.0):", self.conf_input)
-        
-        self.overlap_input = QLineEdit("0.15")
-        self.form_layout.addRow("Overlap Threshold (0.0-1.0):", self.overlap_input)
-        
-        self.layout.addLayout(self.form_layout)
-        
-        self.save_btn = QPushButton("Save")
-        self.save_btn.clicked.connect(self.accept)
-        self.layout.addWidget(self.save_btn)
+        self._settings = settings
+        self._inputs = {}
+        form = QFormLayout()
+        for name, label, limits in FIELDS:
+            value = getattr(settings, name)
+            if isinstance(value, bool):
+                box = QCheckBox()
+                box.setChecked(value)
+            elif limits and len(limits) == 2:
+                box = QSpinBox()
+                box.setRange(*limits)
+                box.setValue(value)
+            elif limits:
+                box = QDoubleSpinBox()
+                box.setRange(*limits[:2])
+                box.setSingleStep(limits[2])
+                box.setValue(value)
+            else:
+                box = QLineEdit(value)
+            self._inputs[name] = box
+            form.addRow(label, box)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(buttons)
 
-    def get_settings(self):
-        source = self.camera_source_input.text()
-        # Try to convert to int if it's a number
-        if source.isdigit():
-            source = int(source)
-            
-        try:
-            conf = float(self.conf_input.text())
-        except ValueError:
-            conf = 0.20
-            
-        try:
-            overlap = float(self.overlap_input.text())
-        except ValueError:
-            overlap = 0.15
-            
-        return {"source": source, "conf": conf, "overlap": overlap}
+    def result_settings(self):
+        values = {}
+        for name, box in self._inputs.items():
+            if isinstance(box, QCheckBox):
+                values[name] = box.isChecked()
+            elif isinstance(box, QLineEdit):
+                values[name] = box.text().strip()
+            else:
+                values[name] = box.value()
+        return replace(self._settings, **values)
