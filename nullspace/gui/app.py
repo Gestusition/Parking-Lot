@@ -30,10 +30,10 @@ def prepare(argv=()):
         font.setPixelSize(13)
         font.setFeature(QFont.Tag("tnum"), 1)  # digits of equal width do not jump
         app.setFont(font)
-        app.setApplicationDisplayName("Parking Lot")
+        app.setApplicationDisplayName("NullSpace")
         if sys.platform == "win32":  # otherwise the taskbar shows the icon of Python
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("ParkingLot")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("NullSpace")
         app.setWindowIcon(QIcon(os.path.join(HERE, "icon.svg")))
         qmlRegisterType(CameraView, "Parking", 1, 0, "CameraView")
         qmlRegisterType(Photo, "Parking", 1, 0, "Photo")

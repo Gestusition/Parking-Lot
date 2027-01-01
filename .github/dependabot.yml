@@ -2,7 +2,7 @@ version: 2
 updates:
   # One pull request per week with all updates that belong together.
   - package-ecosystem: pip
-    directory: /Parking-Lot
+    directory: /nullspace
     schedule:
       interval: weekly
       day: monday

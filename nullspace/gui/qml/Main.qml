@@ -17,7 +17,7 @@ ApplicationWindow {
     height: 900
     minimumWidth: 1080
     minimumHeight: 680
-    title: "Parking Lot"
+    title: "NullSpace"
     color: Theme.canvas
     Component.onCompleted: {
         if (areas.length === 1) camera = areas[0].name
