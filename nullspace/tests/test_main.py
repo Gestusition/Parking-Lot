@@ -43,3 +43,22 @@ def test_no_data_of_a_user_is_part_of_the_program():
     """An update would overwrite it."""
     done = subprocess.run(["git", "ls-files", "*.json", "*.db"], cwd=ROOT, capture_output=True, text=True)
     assert done.stdout == ""
+
+
+def test_data_comes_along_from_the_folder_with_the_old_name(tmp_path):
+    from main import bring_old_data
+
+    old, new = tmp_path / "Parking-Lot", tmp_path / "nullspace"
+    for folder in (old / "photos", old / "venv", new):
+        folder.mkdir(parents=True)
+    for name in ("settings.json", "parking.db", "parking.db-wal", "photos/a.jpg", "venv/x"):
+        (old / name).write_text("old")
+    (old / "main.py").write_text("")
+    assert bring_old_data(str(old), str(new)) == []          # the old program is still there
+    (old / "main.py").unlink()
+    assert len(bring_old_data(str(old), str(new))) == 4
+    assert (new / "photos" / "a.jpg").read_text() == "old" and (old / "venv" / "x").exists()
+    (old / "settings.json").write_text("older")
+    assert bring_old_data(str(old), str(new)) == []          # never over newer data
+    assert (new / "settings.json").read_text() == "old"
+    assert bring_old_data(str(tmp_path / "missing"), str(new)) == []

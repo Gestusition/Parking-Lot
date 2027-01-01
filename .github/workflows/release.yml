@@ -20,11 +20,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Package
-        run: git archive --format=zip --prefix=Parking-Lot/ -o "Parking-Lot-$GITHUB_REF_NAME.zip" HEAD
+        run: git archive --format=zip --prefix=NullSpace/ -o "NullSpace-$GITHUB_REF_NAME.zip" HEAD
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # Versions below 1.0 are marked as not ready for real use.
           case "$GITHUB_REF_NAME" in v0.*) pre=--prerelease ;; *) pre= ;; esac
-          gh release create "$GITHUB_REF_NAME" "Parking-Lot-$GITHUB_REF_NAME.zip" --verify-tag --generate-notes $pre
+          gh release create "$GITHUB_REF_NAME" "NullSpace-$GITHUB_REF_NAME.zip" --verify-tag --generate-notes $pre

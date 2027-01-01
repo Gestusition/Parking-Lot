@@ -1,9 +1,33 @@
 import argparse
+import glob
 import os
+import shutil
 import sys
 import time
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
+
+
+OLD_FOLDER = os.path.join(os.path.dirname(ROOT), "Parking-Lot")  # the name until January 2027
+DATA = ("settings.json*", "parking_spots.json*", "parking.db*", "empty_reference.npz", "photos",
+        "measure", "models")
+
+
+def bring_old_data(old=OLD_FOLDER, new=ROOT):
+    """Move the files of the user out of the folder with the old name. Returns what was moved."""
+    def found(folder):
+        return [path for pattern in DATA for path in glob.glob(os.path.join(glob.escape(folder), pattern))]
+
+    if os.path.exists(os.path.join(old, "main.py")) or any(
+            os.path.basename(p).startswith(("settings", "parking")) for p in found(new)):
+        return []        # the old program is still in use, or there is newer data here
+    moved = []
+    for path in found(old):
+        target = os.path.join(new, os.path.basename(path))
+        if not os.path.exists(target):
+            shutil.move(path, target)
+            moved.append(os.path.basename(path))
+    return moved
 
 
 def main():
@@ -18,6 +42,12 @@ def main():
     from core.parking_manager import ParkingManager
 
     notices = []
+    try:
+        if bring_old_data():
+            notices.append("Your spots, settings and history were moved here from the folder Parking-Lot.")
+    except OSError as e:  # for example while the old program is running
+        notices.append(f"The data in the folder Parking-Lot could not be moved ({e.strerror}). "
+                       "Close the old program and start this one again.")
     settings = Settings.load("settings.json", notices)
     db = DatabaseManager("parking.db")
     manager = ParkingManager(db)

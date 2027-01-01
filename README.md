@@ -1,13 +1,14 @@
 <h1>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="Parking-Lot/gui/logo-dark.svg">
-    <img src="Parking-Lot/gui/logo-light.svg" alt="" width="44" align="top">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/name-dark.svg">
+    <img src="docs/name-light.svg" alt="NullSpace" width="260">
   </picture>
-  Parking-Lot
 </h1>
 
 Finds free parking spots with an ordinary camera, shows the number on a sign at
 the entrance, and can read number plates. No sensors in the ground or ceiling.
+
+The name: the null space is a term of linear algebra, and a free parking space is exactly that.
 
 ![The live view: free spaces are green, and a click on a car shows its plate and how long it is there](docs/live.webp)
 
@@ -24,7 +25,7 @@ were not in use when the pictures were made.</sub>
 
 ## Setup (Windows)
 
-Install Python 3.12 or 3.13, open the `Parking-Lot` folder inside this one, and
+Install Python 3.12 or 3.13, open the `nullspace` folder inside this one, and
 start `run.bat`. The first time it runs `setup.bat`, which finds out whether there
 is an NVIDIA graphics card and installs the exact package versions that are tested
 together. The models download on first use.
@@ -37,6 +38,9 @@ together. The models download on first use.
   `Now: vehicles on gpu, plates on gpu`. To be sure that the graphics card is used,
   choose GPU there. The program then stops with a message instead of changing to the
   slower CPU.
+- The project was called Parking-Lot before. After an update from that time, start
+  `run.bat` in the new folder: it installs once more, and the program brings your spots,
+  settings and history along. The old folder can be deleted afterwards.
 - Your spots and settings are in `parking_spots.json` and `settings.json`. The version
   before the last save is kept as `.bak` and is used when a file is damaged.
 

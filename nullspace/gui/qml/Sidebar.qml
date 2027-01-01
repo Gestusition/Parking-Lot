@@ -47,7 +47,7 @@ Item {
             Layout.leftMargin: 6; Layout.topMargin: 4; Layout.bottomMargin: 10
             spacing: 8
             Image { width: 24; height: 24; sourceSize: Qt.size(48, 48); source: iconFolder + "../logo-" + (Theme.dark ? "dark" : "light") + ".svg"; anchors.verticalCenter: parent.verticalCenter }
-            Txt { text: "Parking Lot"; font.pixelSize: 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
+            Txt { text: "NullSpace"; font.pixelSize: 14; font.weight: Font.DemiBold; anchors.verticalCenter: parent.verticalCenter }
         }
         Rectangle {
             Layout.fillWidth: true; Layout.bottomMargin: 13
