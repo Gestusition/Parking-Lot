@@ -74,8 +74,8 @@ def test_worker_does_not_block_and_survives_errors():
     worker = PlateWorker(Reader(), interval=0)
     frame, car = np.zeros((100, 100, 3), np.uint8), Vehicle((0, 0, 90, 90), 0.9, 7)
     started = time.monotonic()
-    worker.submit(frame, [car])
+    worker.submit("1", frame, [car])
     assert time.monotonic() - started < 0.04
-    assert wait_for(lambda: worker.submit(frame, [car]) or worker.plate_of(7))
-    assert worker.plate_of(7).text == "34ABC123"
+    assert wait_for(lambda: worker.submit("1", frame, [car]) or worker.plate_of(("1", 7)))
+    assert worker.plate_of(("1", 7)).text == "34ABC123"
     worker.close()

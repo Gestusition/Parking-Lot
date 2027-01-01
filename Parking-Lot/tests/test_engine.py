@@ -12,7 +12,7 @@ from core.database import DatabaseManager
 from core.detector import Vehicle
 from core.display import DisplayServer, DisplayState
 from core.engine import Engine
-from core.parking_manager import ParkingManager
+from core.parking_manager import ParkingManager, Stats
 
 
 class FakeCamera:
@@ -44,11 +44,11 @@ def setup(tmp_path):
         manager.add_spot([(x / 800, .22), ((x + 100) / 800, .22),
                           ((x + 100) / 800, .67), (x / 800, .67)])
     display = DisplayState()
-    settings = Settings(source="missing.mp4", plates_enabled=False,
+    settings = Settings(cameras={"1": "missing.mp4"}, plates_enabled=False,
                         enter_seconds=0.1, leave_seconds=0.1)
     engine = Engine(settings, manager, db, display, detector=FakeDetector())
-    engine.camera.stop()
-    engine.camera = FakeCamera()
+    engine.cameras["1"].stop()
+    engine.cameras["1"] = FakeCamera()
     yield engine, manager, display
     engine.close()
 
@@ -74,17 +74,18 @@ def test_broken_detector_is_reported_and_never_frees_spots(setup):
     engine.detector.broken = True
     steps(engine)
     assert "not working" in engine.problem
-    assert manager.get_stats() == (2, 1, 1)
+    assert manager.get_stats() == Stats(2, 0, 0, 2)
+    assert manager._spots[0].occupied  # kept, to go on when it works again
     assert display.status() == {"ok": False}
 
 
 def test_lost_camera_hides_the_number_and_recovers(setup):
     engine, manager, display = setup
     steps(engine)
-    engine.camera.online = False
+    engine.cameras["1"].online = False
     engine.step()
     assert "offline" in engine.problem and display.status() == {"ok": False}
-    engine.camera.online = True
+    engine.cameras["1"].online = True
     steps(engine)
     assert engine.problem is None and display.status()["free"] == 1
 
@@ -122,3 +123,16 @@ def test_sign_is_served():
     with urllib.request.urlopen(url) as r:
         assert "BOŞ YER" in r.read().decode()
     server.close()
+
+
+def test_one_of_two_cameras_fails(setup):
+    engine, manager, display = setup
+    manager.add_spot([(.8, .1), (.9, .1), (.9, .2), (.8, .2)], "2")
+    from core.tracker import Tracker
+    engine.cameras["2"], engine._trackers["2"] = FakeCamera(), Tracker()
+    steps(engine)
+    assert display.status() == {"ok": True, "total": 3, "free": 2}
+    engine.cameras["2"].online = False
+    steps(engine)
+    assert display.status() == {"ok": True, "total": 3, "free": 1}
+    assert engine.problem == "Camera offline, reconnecting: 2"

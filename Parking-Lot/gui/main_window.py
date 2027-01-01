@@ -1,15 +1,16 @@
 import cv2
 import numpy as np
-from PyQt6.QtCore import QEvent, Qt
-from PyQt6.QtGui import QImage, QPixmap
-from PyQt6.QtWidgets import (QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
-                             QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+                               QPushButton, QVBoxLayout, QWidget)
 
 from gui.settings_dialog import SettingsDialog
 from gui.video_thread import VideoThread
 
 VIEW = (960, 540)
 GREEN, RED, YELLOW, BLUE = (80, 200, 60), (60, 60, 230), (0, 255, 255), (230, 160, 60)
+GREY = (160, 160, 160)
 
 
 class MainWindow(QMainWindow):
@@ -34,6 +35,16 @@ class MainWindow(QMainWindow):
         self.message.setStyleSheet("color:#c0392b;padding:0 6px")
         self.message.setWordWrap(True)
 
+        # Which camera to show, and which spot the next 4 clicks describe.
+        self.camera_box, self.link_box = QComboBox(), QComboBox()
+        self.link_box.setToolTip("Choose an existing spot to let a second camera watch it too")
+        top = QHBoxLayout()
+        for text, box in (("Camera:", self.camera_box), ("Draw:", self.link_box)):
+            top.addWidget(QLabel(text))
+            top.addWidget(box, 1)
+        self.list_cameras()
+        self.camera_box.currentTextChanged.connect(self.camera_changed)
+
         row = QHBoxLayout()
         self.buttons = {}
         for name, text, action in [
@@ -49,12 +60,38 @@ class MainWindow(QMainWindow):
 
         body = QWidget()
         layout = QVBoxLayout(body)
+        layout.addLayout(top)
         for w in (self.video, self.counts, self.message):
             layout.addWidget(w)
         layout.addLayout(row)
         self.setCentralWidget(body)
         self.set_running(False)
         self.show_counts(False)
+
+    # --- cameras ---------------------------------------------------------
+
+    @property
+    def camera(self):
+        return self.camera_box.currentText()
+
+    def list_cameras(self):
+        self.camera_box.blockSignals(True)
+        self.camera_box.clear()
+        self.camera_box.addItems(list(self.settings.cameras))
+        self.camera_box.blockSignals(False)
+        self.list_links()
+
+    def list_links(self):
+        self.link_box.clear()
+        self.link_box.addItem("new spot", None)
+        for spot in self.manager.spots_not_seen_by(self.camera):
+            self.link_box.addItem(f"same spot as {spot}", spot)
+
+    def camera_changed(self):
+        self.points = []
+        self.list_links()
+        if self.thread:
+            self.thread.camera = self.camera
 
     # --- running ---------------------------------------------------------
 
@@ -68,7 +105,8 @@ class MainWindow(QMainWindow):
         if self.thread:
             return
         self.message.setText("Loading the models...")
-        self.thread = VideoThread(self.settings, self.manager, self.db, self.display)
+        self.thread = VideoThread(self.settings, self.manager, self.db, self.display,
+                                  self.camera)
         self.thread.frame_ready.connect(self.show_frame)
         self.thread.status.connect(self.show_status)
         self.thread.failed.connect(self.on_failed)
@@ -98,6 +136,7 @@ class MainWindow(QMainWindow):
         self.stop_video()
         self.settings = dialog.result_settings()
         self.settings.save(self.settings_path)
+        self.list_cameras()
         if was_running:
             self.start_video()
 
@@ -132,16 +171,18 @@ class MainWindow(QMainWindow):
 
     def clicked(self, x, y):
         if self.mode == "delete":
-            spot = self.manager.spot_at(x, y)
+            spot = self.manager.spot_at(x, y, self.camera)
             if spot is not None:
-                self.manager.delete_spot(spot)
+                self.manager.delete_spot(spot, self.camera)
                 self.manager.save()
+                self.list_links()
             return
         self.points.append((x, y))
         if len(self.points) == 4:
             try:
-                self.manager.add_spot(self.points)
+                self.manager.add_spot(self.points, self.camera, self.link_box.currentData())
                 self.manager.save()
+                self.list_links()
                 self.message.setText("")
             except ValueError as e:
                 self.message.setText(str(e))
@@ -149,16 +190,17 @@ class MainWindow(QMainWindow):
 
     # --- picture -------------------------------------------------------------
 
-    def show_status(self, valid, text):
+    def show_status(self, text):
         if self.thread:
             self.message.setText(text)
-            self.show_counts(valid)
+            self.show_counts(True)
 
-    def show_counts(self, valid):
-        total, occupied, free = self.manager.get_stats()
-        self.counts.setText(
-            f"Free: {free}    Occupied: {occupied}    Total: {total}" if valid
-            else f"Free: --    Occupied: --    Total: {total}")
+    def show_counts(self, running):
+        s = self.manager.get_stats()
+        known = running and s.total > s.unknown
+        free, occupied = (s.free, s.occupied) if known else ("--", "--")
+        text = f"Free: {free}    Occupied: {occupied}    Total: {s.total}"
+        self.counts.setText(text + (f"    Unknown: {s.unknown}" if known and s.unknown else ""))
 
     def show_frame(self, frame, vehicles):
         if not self.thread:
@@ -171,9 +213,9 @@ class MainWindow(QMainWindow):
         for v in vehicles:
             x1, y1, x2, y2 = (int(c * scale) for c in v.box)
             cv2.rectangle(image, (x1, y1), (x2, y2), BLUE, 1)
-        for spot_id, points, occupied, plate in self.manager.view():
+        for spot_id, points, occupied, plate in self.manager.view(self.camera):
             px = (points * size).astype(np.int32)
-            colour = RED if occupied else GREEN
+            colour = {True: RED, False: GREEN, None: GREY}[occupied]
             cv2.polylines(image, [px], True, colour, 2)
             x, y = px.mean(axis=0).astype(int)
             cv2.putText(image, f"{spot_id} {plate}".strip(), (int(x) - 20, int(y)),

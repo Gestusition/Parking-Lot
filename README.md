@@ -3,7 +3,7 @@
 Finds free parking spots with an ordinary camera, shows the number on a sign at
 the entrance, and can read number plates. No sensors in the ground or ceiling.
 
-## Setup (Windows, NVIDIA GPU)
+## Setup (Windows)
 
 ```bat
 cd Parking-Lot
@@ -11,30 +11,37 @@ python -m venv venv
 venv\Scripts\activate
 ```
 
-Install the CUDA build of PyTorch with the command that
-<https://pytorch.org/get-started/locally/> gives for your system, then:
+Then **one** of these, never both in the same environment:
 
 ```bat
-pip install -r requirements.txt
-python -c "import torch; print(torch.cuda.is_available())"
-run.bat
+pip install -r requirements-gpu.txt    :: NVIDIA graphics card
+pip install -r requirements.txt        :: any other computer
 ```
 
-The second command must print `True`, otherwise the program runs on the CPU.
-Plate models download on first use.
+Start it with `run.bat`. The models download on first use. To be sure that the
+graphics card is used, set the device to `gpu` in Settings: the program then stops
+with a message instead of changing to the slower CPU.
+
+Without a graphics card, set "Enlarge parts" to 1 or use few cameras: one picture
+took about 3 seconds on a 2-core test computer with the setting at 2, and 0.6 at 1.
 
 ## Use
 
-1. **Settings**: enter the camera number, a video file or an RTSP URL.
-2. **Start**, then **Add spot**: click the 4 corners of every spot, in any order.
-   Spots are saved at once.
+1. **Settings**: enter one camera per line, as `name = source`. A source is a
+   camera number, a video file or an RTSP URL.
+2. **Start**, choose the camera, then **Add spot**: click 4 corners where a parked
+   car appears in the picture, in any order. Mark the place of the car's body and
+   not only the lines on the ground. Spots are saved at once.
+   - Does a pillar or another car hide a spot? Show it to a second camera: choose
+     that camera, then `same spot as ...` next to "Draw". The spot is taken when
+     either camera sees a vehicle in it.
 3. Open `http://localhost:8090/` on the screen at the entrance. To open it from
    another device, set `display_host` to `0.0.0.0` in `settings.json` (written
    when you first save the settings). The page has no login; it shows counts only.
 
 `python main.py --headless` runs without a window.
 
-**Toy cars on a table:** YOLO may not know them. Turn on "Also compare with the
+**Toy cars on a table:** The detector may not know them. Turn on "Also compare with the
 empty picture" in Settings, empty the table and press **Save empty picture**.
 This mode reacts to any object, so do not use it in a real car park.
 
@@ -49,15 +56,43 @@ be wrong, so do not charge anyone by plate alone.
 Plates are personal data (KVKK). They are deleted after 30 days by default; turn
 plate reading off when you only need free spots.
 
+## Accuracy
+
+**99.0 %** right on 250 photos of a real car park (CNR-EXT, 8626 spots, by day):
+
+| Weather | Right | Taken shown as free | Free shown as taken |
+|---|---|---|---|
+| Sunny | 98.9 % | 1.5 % | 0.4 % |
+| Overcast | 98.5 % | 2.7 % | 0.1 % |
+| Rainy | 99.6 % | 0.4 % | 0.3 % |
+| All | 99.0 % | 1.7 % | 0.3 % |
+
+Every photo was judged alone. The settings were chosen on other cameras of the same
+car park. Night and indoor car parks are not part of this data. To repeat it, see
+`tools/benchmark_cnrpark.py`.
+
+Plates: of 300 drawn plates, 93 % were read right, 2 % wrong and 5 % not at all.
+Real plates have not been measured.
+
+Your car park and camera angles are different. Measure them with your own video:
+
+```bat
+python measure.py VIDEO.mp4 --camera 1 --count 50
+```
+
+It shows 50 pictures, you click the spots that are taken, and it reports how often
+the program was right.
+
 ## How it works
 
 | File | Job |
 |---|---|
 | `core/camera.py` | newest frame, reconnects |
-| `core/detector.py` | YOLO and ByteTrack |
+| `core/detector.py` | finds vehicles (YOLOX) |
+| `core/tracker.py` | follows a vehicle from frame to frame |
 | `core/parking_manager.py` | which spot is taken |
 | `core/plates.py` | plate reading, Turkish format, voting |
-| `core/engine.py` | connects the parts |
+| `core/engine.py` | connects the parts, for all cameras |
 | `core/database.py` | SQLite: `sessions`, `gate_events` |
 | `core/display.py` | sign at the entrance |
 
@@ -76,8 +111,14 @@ packages and publishes a release.
 
 ## Limits
 
-- One camera for spots. A vehicle counts for one spot, also when it blocks two.
-- Spots hidden behind pillars or other vehicles cannot be seen.
-- Accuracy in a real car park has not been measured yet.
-- Ultralytics YOLO is AGPL-3.0. A closed commercial product needs their paid
-  licence or another detector.
+- A spot that no camera can see stays unknown. It is not counted as free.
+- A parked vehicle that hides most of the spot behind it blocks that spot too.
+  Place cameras high up, or use a second one.
+- Not tried yet: a real NVIDIA card, RTSP cameras, and weeks of use.
+
+## Licences
+
+This program is under the MIT licence. It uses YOLOX (Apache-2.0), ONNX Runtime,
+fast-alpr and its models (MIT), OpenCV (Apache-2.0), NumPy (BSD) and PySide6/Qt
+(LGPL-3.0). A closed commercial product is possible with these, but it has to
+follow the terms of each, above all the LGPL for Qt. This is not legal advice.

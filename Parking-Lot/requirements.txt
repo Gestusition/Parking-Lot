@@ -1,9 +1,5 @@
-# Install the CUDA build of PyTorch first (see README), then this file.
-torch
-torchvision
-ultralytics>=8.3
-lap
+# CPU, or any computer without an NVIDIA GPU. With one, use requirements-gpu.txt.
 opencv-python
 numpy
-PyQt6
+PySide6
 fast-alpr[onnx]>=0.4

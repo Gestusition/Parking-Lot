@@ -1,0 +1,7 @@
+# NVIDIA GPU. Install this INSTEAD of requirements.txt: the two versions of
+# ONNX Runtime must not be in the same environment.
+opencv-python
+numpy
+PySide6
+fast-alpr[onnx-gpu]>=0.4
+onnxruntime-gpu[cuda,cudnn]

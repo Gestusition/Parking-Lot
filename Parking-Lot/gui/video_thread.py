@@ -1,19 +1,20 @@
 import time
 
-from PyQt6.QtCore import QThread, pyqtSignal
+from PySide6.QtCore import QThread, Signal
 
 
 class VideoThread(QThread):
-    frame_ready = pyqtSignal(object, object)  # frame, vehicles
-    status = pyqtSignal(bool, str)            # counts are valid, message
-    failed = pyqtSignal(str)
+    frame_ready = Signal(object, object)  # frame, vehicles of the selected camera
+    status = Signal(str)                  # problem, or an empty text
+    failed = Signal(str)
 
-    def __init__(self, settings, manager, db, display):
+    def __init__(self, settings, manager, db, display, camera):
         super().__init__()
         self._args = (settings, manager, db, display)
         self._pause = 1.0 / max(settings.process_fps, 0.1)
         self._running = True
         self.engine = None
+        self.camera = camera              # the one to show; may change at any time
 
     def run(self):
         try:
@@ -22,15 +23,17 @@ class VideoThread(QThread):
         except Exception as e:
             self.failed.emit(f"Could not start: {e}")
             return
+        shown = None
         try:
             while self._running:
                 started = time.monotonic()
-                frame = engine.step()
-                if frame is not None:
-                    self.frame_ready.emit(frame, list(engine.vehicles))
-                self.status.emit(engine.counts_valid, engine.problem or "")
-                left = self._pause - (time.monotonic() - started)
-                time.sleep(max(left, 0.005))
+                new = engine.step()
+                camera = self.camera
+                if camera in engine.pictures and (camera in new or camera != shown):
+                    self.frame_ready.emit(*engine.pictures[camera])
+                    shown = camera
+                self.status.emit(engine.problem or "")
+                time.sleep(max(self._pause - (time.monotonic() - started), 0.005))
         except Exception as e:
             self.failed.emit(f"Stopped: {e}")
         finally:
