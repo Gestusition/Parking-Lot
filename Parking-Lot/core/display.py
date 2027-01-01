@@ -8,12 +8,13 @@ PAGE = """<!doctype html><html lang="tr"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width"><title>Otopark</title>
 <style>body{margin:0;height:100vh;display:grid;place-content:center;text-align:center;
 background:#0b0f0c;color:#fff;font-family:system-ui,sans-serif}
-#n{font-size:45vmin;font-weight:800;line-height:1;color:#3ddc84}
+#n{font-size:min(45vmin,calc(130vw/var(--digits,2)));font-weight:800;line-height:1;color:#3ddc84}
 #n.full{color:#ff5a4f}#n.off{color:#888}p{font-size:7vmin;margin:0}</style>
 <p>BOŞ YER</p><div id="n" class="off">--</div><p id="t">&nbsp;</p><script>
 async function tick(){let s;try{s=await(await fetch('/api/status',{cache:'no-store'})).json()}
 catch(e){s={ok:false}}const n=document.getElementById('n'),t=document.getElementById('t');
-n.textContent=s.ok?s.free:'--';n.className=!s.ok?'off':s.free?'':'full';
+n.textContent=s.ok?s.free:'--';
+n.style.setProperty('--digits',n.textContent.length);n.className=!s.ok?'off':s.free?'':'full';
 t.textContent=!s.ok?'Bilgi alınamıyor':s.free?'Hoş geldiniz':'DOLU'}
 tick();setInterval(tick,2000)</script></html>"""
 
