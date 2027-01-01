@@ -28,3 +28,4 @@
 - [ ] Every fixed bug has a test that fails without the fix
 - [ ] No real plates, faces, videos or `parking.db` in the commit
 - [ ] README is up to date
+- [ ] I wrote this myself, or named whose it is, and I agree to the terms in [CONTRIBUTING.md](https://github.com/Gestusition/Parking-Lot/blob/main/CONTRIBUTING.md)
