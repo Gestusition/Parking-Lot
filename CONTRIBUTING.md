@@ -19,15 +19,16 @@ this permission ends for its changes.
 By ticking the box in the pull request you agree to the following, for everything you
 send with it:
 
-1. You wrote it yourself, or you have the right to send it under these terms. If your
-   employer has rights to what you write, you have its permission. Code of others is
-   named in the pull request, with its source and licence.
+1. It is your own work, or you have the right to send it under these terms, and nobody
+   else has a claim to it. Code of others is named in the pull request, with its source
+   and licence.
 2. You keep the copyright. You give Kıraç Polatkan (Gestusition) a permanent, worldwide,
    non-exclusive, free and irrevocable licence to use, change, publish, distribute and
    sell it, as a part of NullSpace or apart from it, under any licence, commercial ones
    included, and to pass these rights on.
 3. The same goes for patents of yours that your contribution would otherwise infringe.
-4. You send it as it is, without any warranty, and there is no payment for it.
+4. You send it voluntarily and as it is, without payment and without any warranty. Neither
+   side owes the other anything beyond what is written here.
 
 Your name stays in the history of the repository.
 
