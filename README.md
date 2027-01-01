@@ -67,8 +67,8 @@ plate reading off when you only need free spots.
 pip install -r requirements-test.txt
 pytest                  :: fast tests
 playwright install chromium
-pytest -m e2e           :: the entrance sign in a real browser
-pytest -m models        :: the real models, needs requirements.txt
+pytest tests/e2e -m e2e :: the entrance sign in a real browser
+pytest tests/test_models.py -m models   :: the real models, needs requirements.txt
 ```
 
 CI runs all three on every pull request. Pushing a tag such as `v2.0.0` tests,

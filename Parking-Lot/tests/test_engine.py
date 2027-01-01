@@ -105,8 +105,15 @@ def test_camera_reconnects(tmp_path):
     camera.stop()
 
 
-def test_sign_expires_and_is_served():
+def test_sign_expires():
     state = DisplayState(expires_after=0.1)
+    state.publish(10, 3)
+    time.sleep(0.3)
+    assert state.status() == {"ok": False}
+
+
+def test_sign_is_served():
+    state = DisplayState(expires_after=60)
     server = DisplayServer(state, port=0)
     url = f"http://127.0.0.1:{server.port}"
     state.publish(10, 3)
@@ -114,6 +121,4 @@ def test_sign_expires_and_is_served():
         assert json.load(r) == {"ok": True, "total": 10, "free": 3}
     with urllib.request.urlopen(url) as r:
         assert "BOŞ YER" in r.read().decode()
-    time.sleep(0.15)
-    assert state.status() == {"ok": False}
     server.close()

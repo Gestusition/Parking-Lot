@@ -52,7 +52,7 @@ jobs:
           cache-dependency-path: Parking-Lot/requirements-test.txt
       - run: pip install -r requirements-test.txt
       - run: playwright install --with-deps chromium
-      - run: pytest -m e2e --screenshot only-on-failure --tracing retain-on-failure
+      - run: pytest tests/e2e -m e2e --screenshot only-on-failure --tracing retain-on-failure
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
@@ -72,4 +72,4 @@ jobs:
           cache-dependency-path: Parking-Lot/requirements.txt
       - run: pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
       - run: pip install -r requirements.txt pytest
-      - run: pytest -m models
+      - run: pytest tests/test_models.py -m models
