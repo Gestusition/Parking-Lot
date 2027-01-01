@@ -4,13 +4,14 @@ import re
 import threading
 import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import NamedTuple, Optional
 
 _L = "[A-PR-VYZ]"  # Turkish plates have no Q, W or X
 TURKISH = re.compile(
     rf"(0[1-9]|[1-7]\d|8[01])({_L}\d{{4,5}}|{_L}{{2}}\d{{3,4}}|{_L}{{3}}\d{{2,3}})")
 TO_DIGIT = {"O": "0", "D": "0", "Q": "0", "I": "1", "L": "1", "Z": "2", "S": "5", "G": "6", "B": "8"}
+SURE = 0.8  # below this share of the votes a person should look at the plate
 TO_LETTER = {"0": "O", "1": "I", "2": "Z", "5": "S", "6": "G", "8": "B"}
 
 
@@ -19,6 +20,7 @@ class Plate:
     text: str
     confidence: float
     needs_check: bool = False  # does not look like a normal Turkish plate
+    others: tuple = field(default=(), compare=False)  # (text, share) of the next best readings
 
 
 class Reading(NamedTuple):
@@ -29,6 +31,11 @@ class Reading(NamedTuple):
 
 def clean(text):
     return re.sub(r"[^A-Z0-9]", "", text.upper())
+
+
+def pretty(text):
+    """34ABC123 -> 34 ABC 123, for people to read. Plates of other countries too."""
+    return re.sub(r"(?<=\d)(?=[A-Z])|(?<=[A-Z])(?=\d)", " ", text or "")
 
 
 def as_turkish(text):
@@ -72,10 +79,13 @@ class PlateVote:
         if not self._weight:
             return None
         best = max(self._weight, key=self._weight.get)
-        share = self._weight[best] / sum(self._weight.values())
+        total = sum(self._weight.values())
+        share = self._weight[best] / total
         if self._count[best] < self.min_votes or share < self.min_share:
             return None
-        return Plate(best, round(share, 3), not TURKISH.fullmatch(best))
+        others = sorted(((w, text) for text, w in self._weight.items() if text != best), reverse=True)
+        return Plate(best, round(share, 3), not TURKISH.fullmatch(best),
+                     tuple((text, round(w / total, 3)) for w, text in others[:2]))
 
 
 class PlateReader:
@@ -245,6 +255,7 @@ class GateCamera:
 
         self.camera = CameraSource(source).start()
         self.error = None
+        self.seen = None             # (frame, box of the plate) of the newest reading
         self._reader, self._log, self._pause = reader, GateLog(on_plate), 1.0 / fps
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True, name="gate")
@@ -259,6 +270,7 @@ class GateCamera:
             done = seq
             try:
                 for r in self._reader.read(frame)[:1]:
+                    self.seen = frame, r.box
                     self._log.reading(r.text, r.confidence, time.monotonic(), r.box)
                 self.error = None
             except Exception as e:

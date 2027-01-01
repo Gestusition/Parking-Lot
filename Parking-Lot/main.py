@@ -35,14 +35,10 @@ def main():
     try:
         if args.headless:
             return run_headless(settings, manager, db, display)
-        from PySide6.QtWidgets import QApplication
+        from gui.app import run
 
-        from gui.main_window import MainWindow
-
-        app = QApplication(sys.argv[:1])
-        window = MainWindow(settings, "settings.json", manager, db, display, notices)
-        window.show()
-        return app.exec()
+        sign = f"http://localhost:{server.port}/" if server else ""
+        return run(settings, "settings.json", manager, db, display, notices, sign)
     finally:
         if server:
             server.close()
