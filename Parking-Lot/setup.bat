@@ -34,5 +34,7 @@ rem --clear removes packages of an older setup, which would not fit together.
 %PY% -m venv --clear venv || exit /b 1
 venv\Scripts\python.exe -m pip install --disable-pip-version-check -r %FILE% || exit /b 1
 venv\Scripts\python.exe -m pip check || exit /b 1
+rem run.bat looks for this file, so an interrupted setup starts again.
+echo %KIND%> venv\setup-done.txt
 echo.
 echo Done. Start the program with run.bat
