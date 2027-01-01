@@ -1,236 +1,226 @@
+"""Decides which spots are taken. No GUI, camera or model code lives here."""
+import json
+import os
+import threading
+from dataclasses import dataclass, field
+from typing import Optional
+
 import cv2
 import numpy as np
 
+from core.config import write_json
+
+OLD_FRAME = (800, 450)  # files from the first version hold pixels of this size
+
+
+@dataclass
+class Spot:
+    id: int
+    points: np.ndarray           # 4 x 2, as fractions of the frame (0..1)
+    occupied: bool = False
+    level: float = 0.0           # 0 = surely free, 1 = surely occupied
+    plate: Optional[str] = None
+    plate_needs_check: bool = False
+    track_id: Optional[int] = None
+    reference: Optional[np.ndarray] = field(default=None, repr=False)
+
+
+def order_points(points):
+    """Sort corners around their centre, so that the click order does not matter."""
+    pts = np.asarray(points, dtype=np.float32).reshape(-1, 2)
+    centre = pts.mean(axis=0)
+    return pts[np.argsort(np.arctan2(pts[:, 1] - centre[1], pts[:, 0] - centre[0]))]
+
+
+def _overlap(spot_px, box):
+    """Share of the spot that the lower part of the vehicle's box covers.
+
+    The top of a box is the roof, which hides the spots behind it. The lower
+    60 % is closer to where the vehicle stands on the ground.
+    """
+    x1, y1, x2, y2 = box
+    y1 = y2 - 0.6 * (y2 - y1)
+    lower = np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], dtype=np.float32)
+    area = cv2.contourArea(spot_px)
+    if area <= 0:
+        return 0.0
+    return float(cv2.intersectConvexConvex(spot_px, lower)[0]) / area
+
+
 class ParkingManager:
-    def __init__(self):
-        self.parking_spots = [] # List of polygons (list of points)
-        self.occupancy_status = [] # Boolean list corresponding to spots
-        self.plates = [] # List of strings corresponding to spots
-        
-        # Hysteresis counters
-        self.occupancy_counter = [] 
-        self.hysteresis_threshold = 5 # Frames required to change state
-        
-        from core.database import DatabaseManager
-        self.db = DatabaseManager()
-        
-        # Visual Calibration
-        self.reference_rois = [] # List of images (numpy arrays) representing empty spots
+    def __init__(self, database=None, spots_path="parking_spots.json",
+                 reference_path="empty_reference.npz"):
+        self.db = database
+        self.spots_path = spots_path
+        self.reference_path = reference_path
+        self._lock = threading.RLock()
+        self._spots = []
+        self._empty_scene = None     # small picture of the whole empty scene
+
+    # --- spots -----------------------------------------------------------
 
     def add_spot(self, points):
-        """Add a parking spot defined by 4 points"""
-        self.parking_spots.append(points)
-        self.occupancy_status.append(False)
-        self.plates.append("")
-        self.occupancy_counter.append(0)
+        """Add a spot. Points are fractions of the frame. Returns its id."""
+        pts = order_points(points)
+        if len(pts) != 4 or cv2.contourArea(pts) < 1e-5 or not cv2.isContourConvex(pts):
+            raise ValueError("A spot needs 4 corners that form a convex shape.")
+        with self._lock:
+            used = [s.id for s in self._spots]
+            if self.db:
+                used += self.db.open_sessions()
+            spot = Spot(max(used, default=0) + 1, pts)
+            self._spots.append(spot)
+            return spot.id
 
-    def delete_spot(self, index):
-        """Delete a parking spot by index"""
-        if 0 <= index < len(self.parking_spots):
-            self.parking_spots.pop(index)
-            self.occupancy_status.pop(index)
-            self.plates.pop(index)
-            self.occupancy_counter.pop(index)
-            if index < len(self.reference_rois):
-                self.reference_rois.pop(index)
+    def delete_spot(self, spot_id):
+        with self._lock:
+            self._spots = [s for s in self._spots if s.id != spot_id]
+            if self.db:
+                self.db.leave(spot_id)
 
-    def calibrate(self, frame):
-        """
-        Capture the current frame as the reference for empty spots.
-        """
-        self.reference_rois = []
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        gray = cv2.GaussianBlur(gray, (21, 21), 0)
-        
-        for spot in self.parking_spots:
-            # Extract ROI
-            mask = np.zeros_like(gray)
-            pts = np.array(spot, np.int32)
-            cv2.fillPoly(mask, [pts], 255)
-            # We store the masked spot area
-            # Actually, simpler to just store the bounding rect crop for comparison
-            # but masking is more precise.
-            # Let's store the crop of the bounding rect, masked.
-            x, y, w, h = cv2.boundingRect(pts)
-            roi = gray[y:y+h, x:x+w].copy()
-            mask_roi = mask[y:y+h, x:x+w]
-            roi = cv2.bitwise_and(roi, roi, mask=mask_roi)
-            self.reference_rois.append(roi)
-        print("Calibration complete. Reference ROIs stored.")
+    def spot_at(self, x, y):
+        with self._lock:
+            for s in self._spots:
+                if cv2.pointPolygonTest(s.points, (float(x), float(y)), False) >= 0:
+                    return s.id
+        return None
 
-    def check_occupancy(self, frame, detections, overlap_threshold=0.15):
-        """
-        Check which spots are occupied based on vehicle detections AND visual difference.
-        frame: current video frame (BGR)
-        detections: list of [x1, y1, x2, y2, conf, cls]
-        overlap_threshold: minimum overlap ratio to consider occupied
-        """
-        # Store previous status to detect changes
-        prev_status = self.occupancy_status.copy()
-        
-        # Ensure counters match spots length (in case of loading from json)
-        if len(self.occupancy_counter) != len(self.parking_spots):
-            self.occupancy_counter = [0] * len(self.parking_spots)
-
-        # Create a snapshot of spots to avoid race conditions with add_spot
-        spots = list(self.parking_spots)
-
-        # Temporary status for this frame
-        current_frame_status = [False] * len(spots)
-        
-        for i, spot in enumerate(spots):
-            spot_poly = np.array(spot, np.int32)
-            spot_area = cv2.contourArea(spot_poly)
-            
-            if spot_area == 0:
-                continue
-
-            for det in detections:
-                x1, y1, x2, y2 = det[:4]
-                
-                # Create a polygon for the car bounding box
-                car_poly = np.array([
-                    [x1, y1],
-                    [x2, y1],
-                    [x2, y2],
-                    [x1, y2]
-                ], np.int32)
-                
-                # Calculate intersection
-                intersection_area, _ = cv2.intersectConvexConvex(spot_poly, car_poly)
-                
-                # Check overlap ratio
-                # We check if a significant portion of the spot is covered by a car
-                # OR if a significant portion of a car is inside the spot
-                
-                # Ratio of spot covered by car
-                spot_overlap_ratio = intersection_area / spot_area
-                
-                # Ratio of car inside spot (optional, but good for small cars in big spots)
-                car_area = (x2 - x1) * (y2 - y1)
-                car_overlap_ratio = 0
-                if car_area > 0:
-                    car_overlap_ratio = intersection_area / car_area
-                
-                # Thresholds (can be tuned)
-                # If overlap_threshold of spot is covered OR 40% of car is inside spot
-                if spot_overlap_ratio > overlap_threshold or car_overlap_ratio > 0.40:
-                    current_frame_status[i] = True
-                    break # Spot is occupied, move to next spot
-            
-            # Visual difference logic (Fallback if YOLO fails)
-            if not current_frame_status[i] and len(self.reference_rois) == len(self.parking_spots):
-                # Ensure we don't go out of bounds if spots changed
-                if i >= len(self.reference_rois):
-                    continue
-
-                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-                gray = cv2.GaussianBlur(gray, (21, 21), 0)
-                
-                pts = np.array(spot, np.int32)
-                x, y, w, h = cv2.boundingRect(pts)
-                
-                # Ensure bounds
-                if y+h <= gray.shape[0] and x+w <= gray.shape[1]:
-                    roi = gray[y:y+h, x:x+w]
-                    mask = np.zeros_like(roi)
-                    pts_shifted = pts - np.array([x, y])
-                    cv2.fillPoly(mask, [pts_shifted], 255)
-                    
-                    roi_masked = cv2.bitwise_and(roi, roi, mask=mask)
-                    ref_masked = self.reference_rois[i]
-                    
-                    # Ensure shapes match (in case of resize or something, though unlikely if frame size const)
-                    if roi_masked.shape == ref_masked.shape:
-                        # Absolute difference
-                        diff = cv2.absdiff(roi_masked, ref_masked)
-                        # Mean of non-zero pixels (inside the spot)
-                        # Or just mean of the whole rect (masked parts are 0 in both, so diff is 0)
-                        # We need to divide by the area of the polygon, not the rect
-                        score = np.sum(diff) / (cv2.countNonZero(mask) + 1)
-                        
-                        # Threshold for visual change (tune this)
-                        # 25-30 is usually a good starting point for significant change
-                        if score > 25: 
-                            # Check for "3D" structure change using edges
-                            # Shadows (2D) change intensity but often preserve underlying edges (like grid lines)
-                            # Objects (3D) occlude background edges and add new ones.
-                            
-                            # Calculate edges for current ROI and reference ROI
-                            # Lower thresholds to detect faint edges (like grid lines or car contours)
-                            edges_roi = cv2.Canny(roi_masked, 30, 100)
-                            edges_ref = cv2.Canny(ref_masked, 30, 100)
-                            
-                            # Mask edges to ensure we only look at the spot area
-                            edges_roi = cv2.bitwise_and(edges_roi, edges_roi, mask=mask)
-                            edges_ref = cv2.bitwise_and(edges_ref, edges_ref, mask=mask)
-                            
-                            # Calculate difference in edges
-                            edge_diff = cv2.absdiff(edges_roi, edges_ref)
-                            # Normalize edge score
-                            edge_score = np.sum(edge_diff) / (cv2.countNonZero(mask) + 1)
-                            
-                            # If edge score is low, it's likely just a shadow/lighting change (2D)
-                            # If it's a car, edge_score should be high (3D structure change)
-                            # Lowered threshold to 5 to be more sensitive to car presence
-                            # Added intensity override: if intensity change is MASSIVE (>60), it's likely an object
-                            if edge_score > 5 or score > 60: 
-                                current_frame_status[i] = True
-                            else:
-                                # print(f"Spot {i}: Intensity change ({score:.1f}) but low edge diff ({edge_score:.1f}) -> Shadow ignored")
-                                pass
-        
-        # Apply Hysteresis
-        for i, is_occupied_now in enumerate(current_frame_status):
-            if i >= len(self.occupancy_counter) or i >= len(self.occupancy_status):
-                continue
-
-            if is_occupied_now:
-                # Increment counter if car detected
-                self.occupancy_counter[i] = min(self.occupancy_counter[i] + 1, self.hysteresis_threshold + 2)
-            else:
-                # Decrement counter if no car
-                self.occupancy_counter[i] = max(self.occupancy_counter[i] - 1, 0)
-            
-            # Update status based on counter
-            if self.occupancy_counter[i] >= self.hysteresis_threshold:
-                self.occupancy_status[i] = True
-            elif self.occupancy_counter[i] == 0:
-                self.occupancy_status[i] = False
-        
-        # Check for changes and log (compare against the smoothed status)
-        for i, occupied in enumerate(self.occupancy_status):
-            if i >= len(prev_status):
-                continue
-                
-            if occupied and not prev_status[i]:
-                # Entry event
-                self.db.log_event(i, "Unknown", "ENTRY")
-            elif not occupied and prev_status[i]:
-                # Exit event
-                plate = self.plates[i] if i < len(self.plates) and self.plates[i] else "Unknown"
-                self.db.log_event(i, plate, "EXIT")
-                if i < len(self.plates):
-                    self.plates[i] = "" # Clear plate on exit
+    def view(self):
+        """Copy of what the GUI needs: (id, points, occupied, plate text)."""
+        with self._lock:
+            return [(s.id, s.points.copy(), s.occupied,
+                     (s.plate or "") + ("?" if s.plate and s.plate_needs_check else ""))
+                    for s in self._spots]
 
     def get_stats(self):
-        total = len(self.parking_spots)
-        occupied = sum(self.occupancy_status)
-        free = total - occupied
-        return total, occupied, free
+        with self._lock:
+            total = len(self._spots)
+            occupied = sum(s.occupied for s in self._spots)
+        return total, occupied, total - occupied
 
-    def save_to_json(self, filename='parking_spots.json'):
-        import json
-        with open(filename, 'w') as f:
-            json.dump(self.parking_spots, f)
+    def save(self):
+        with self._lock:
+            data = {"version": 2, "spots": [
+                {"id": s.id, "points": [[round(float(v), 6) for v in p] for p in s.points]}
+                for s in self._spots]}
+        write_json(self.spots_path, data)
 
-    def load_from_json(self, filename='parking_spots.json'):
-        import json
-        import os
-        if os.path.exists(filename):
-            with open(filename, 'r') as f:
-                self.parking_spots = json.load(f)
-                self.occupancy_status = [False] * len(self.parking_spots)
-                self.plates = [""] * len(self.parking_spots)
-                self.occupancy_counter = [0] * len(self.parking_spots)
+    def load(self):
+        """Load spots, old files included, and resume the open sessions."""
+        if not os.path.exists(self.spots_path):
+            return
+        with open(self.spots_path, encoding="utf-8") as f:
+            data = json.load(f)
+        if isinstance(data, list):
+            rows = [(i + 1, np.array(p, dtype=np.float32) / OLD_FRAME)
+                    for i, p in enumerate(data)]
+        else:
+            rows = [(s["id"], s["points"]) for s in data["spots"]]
+        parked = self.db.open_sessions() if self.db else {}
+        with self._lock:
+            self._spots = [Spot(i, order_points(p)) for i, p in rows]
+            for s in self._spots:
+                if s.id in parked:
+                    s.occupied, s.level = True, 1.0
+                    s.plate, s.plate_needs_check = parked[s.id]
+            self._load_references()
 
+    # --- occupancy -------------------------------------------------------
+
+    def assign(self, vehicles, frame_size, min_overlap=0.25):
+        """Return {spot_id: vehicle}. A vehicle counts for its best spot only."""
+        taken = {}
+        with self._lock:
+            pixels = [(s.id, (s.points * frame_size).astype(np.float32)) for s in self._spots]
+        for v in vehicles:
+            score, spot_id = max(
+                ((_overlap(px, v.box), sid) for sid, px in pixels), default=(0.0, None))
+            if score >= min_overlap and score > taken.get(spot_id, (0.0, None))[0]:
+                taken[spot_id] = (score, v)
+        return {sid: v for sid, (_, v) in taken.items()}
+
+    def update(self, vehicles, frame_size, dt, *, min_overlap=0.25, enter_seconds=4.0,
+               leave_seconds=4.0, frame=None):
+        """Feed one processed frame. dt is the time in seconds since the last one.
+
+        Pass `frame` only to use the reference picture for spots without a vehicle.
+        """
+        seen = self.assign(vehicles, frame_size, min_overlap)
+        dt = min(max(dt, 0.0), 1.0)  # a stall must not decide a spot in one step
+        with self._lock:
+            changed = self._changed_spots(frame) if frame is not None else set()
+            for s in self._spots:
+                vehicle = seen.get(s.id)
+                if vehicle or s.id in changed:
+                    s.level = min(1.0, s.level + dt / max(enter_seconds, 1e-3))
+                else:
+                    s.level = max(0.0, s.level - dt / max(leave_seconds, 1e-3))
+                if vehicle:
+                    s.track_id = vehicle.track_id
+                if not s.occupied and s.level >= 1.0 - 1e-6:
+                    s.occupied = True
+                    if self.db:
+                        self.db.enter(s.id)
+                elif s.occupied and s.level <= 1e-6:
+                    s.occupied, s.plate, s.track_id = False, None, None
+                    if self.db:
+                        self.db.leave(s.id)
+
+    def set_plates(self, plate_of_track):
+        """Attach plates to parked vehicles. plate_of_track maps a track id to a Plate."""
+        with self._lock:
+            for s in self._spots:
+                plate = plate_of_track(s.track_id) if s.occupied and s.track_id else None
+                if plate and plate.text != s.plate:
+                    s.plate, s.plate_needs_check = plate.text, plate.needs_check
+                    if self.db:
+                        self.db.set_plate(s.id, plate.text, plate.needs_check)
+
+    # --- optional reference picture ----------------------------------------
+
+    def calibrate(self, frame):
+        """Remember how every spot looks when it is empty."""
+        grey = _prepare(frame)
+        with self._lock:
+            for s in self._spots:
+                s.reference = _crop(grey, s.points)
+            self._empty_scene = _shrink(grey)
+            np.savez_compressed(
+                self.reference_path, scene=self._empty_scene,
+                **{str(s.id): s.reference for s in self._spots})
+
+    def _load_references(self):
+        if os.path.exists(self.reference_path):
+            with np.load(self.reference_path) as data:
+                self._empty_scene = data["scene"]
+                for s in self._spots:
+                    if str(s.id) in data:
+                        s.reference = data[str(s.id)]
+
+    def _changed_spots(self, frame):
+        grey = _prepare(frame)
+        now = {s.id: _crop(grey, s.points) for s in self._spots if s.reference is not None}
+        if not now:
+            return set()
+        refs = {s.id: s.reference for s in self._spots if s.id in now}
+        # The scene as a whole tells how the light changed, so that dusk is not a car.
+        gain = float(np.median(_shrink(grey) / np.maximum(self._empty_scene, 1.0)))
+        return {i for i in now
+                if np.abs(now[i] - np.clip(refs[i] * gain, 0, 255)).mean() > 18 * gain}
+
+
+def _prepare(frame):
+    return cv2.GaussianBlur(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (9, 9), 0)
+
+
+def _shrink(grey):
+    return cv2.resize(grey, (160, 90), interpolation=cv2.INTER_AREA).astype(np.float32)
+
+
+def _crop(grey, points, size=64):
+    """Warp a spot to a small square, which is the same at any camera resolution."""
+    h, w = grey.shape
+    src = (points * (w, h)).astype(np.float32)
+    dst = np.array([[0, 0], [size, 0], [size, size], [0, size]], dtype=np.float32)
+    return cv2.warpPerspective(
+        grey, cv2.getPerspectiveTransform(src, dst), (size, size)).astype(np.float32)

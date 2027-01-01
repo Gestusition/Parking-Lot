@@ -1,8 +1,9 @@
-ultralytics
-opencv-python
-PyQt6
-easyocr
-numpy
-imutils
+# Install the CUDA build of PyTorch first (see README), then this file.
 torch
 torchvision
+ultralytics>=8.3
+lap
+opencv-python
+numpy
+PyQt6
+fast-alpr[onnx]>=0.4

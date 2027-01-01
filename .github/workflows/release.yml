@@ -1,0 +1,27 @@
+# Push a tag such as v2.0.0 to test, package and publish a release.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Package
+        run: git archive --format=zip --prefix=Parking-Lot/ -o "Parking-Lot-$GITHUB_REF_NAME.zip" HEAD
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "Parking-Lot-$GITHUB_REF_NAME.zip" --verify-tag --generate-notes
