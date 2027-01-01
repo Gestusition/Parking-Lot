@@ -144,7 +144,7 @@ def test_one_of_two_cameras_fails(setup):
 
 
 class FakeReader:
-    device = "cpu"
+    device = "gpu"
 
     def read(self, image):
         return [Reading("34ABC123", 0.9)]
@@ -232,6 +232,7 @@ def test_device_is_named_and_a_silent_fallback_is_told(tmp_path, monkeypatch):
     import core.engine
 
     monkeypatch.setattr(core.engine, "_cuda_installed", lambda: True)
+    monkeypatch.setattr(FakeReader, "device", "cpu")
     detector = FakeDetector()
     detector.device = "gpu"
     engine, _, _ = build(tmp_path, plates_enabled=True, detector=detector)

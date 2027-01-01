@@ -62,14 +62,14 @@ until the car leaves. Turn plate reading off when you only need free spots.
 
 ## Accuracy
 
-**99.0 %** right on 250 photos of a real car park (CNR-EXT, 8626 spots, by day):
+**99.1 %** right on 250 photos of a real car park (CNR-EXT, 8807 spots, by day):
 
 | Weather | Right | Taken shown as free | Free shown as taken |
 |---|---|---|---|
-| Sunny | 98.9 % | 1.5 % | 0.4 % |
-| Overcast | 98.5 % | 2.7 % | 0.1 % |
-| Rainy | 99.6 % | 0.4 % | 0.3 % |
-| All | 99.0 % | 1.7 % | 0.3 % |
+| Sunny | 98.6 % | 2.2 % | 0.2 % |
+| Overcast | 99.2 % | 1.4 % | 0.2 % |
+| Rainy | 99.7 % | 0.3 % | 0.2 % |
+| All | 99.1 % | 1.5 % | 0.2 % |
 
 Every photo was judged alone. The settings were chosen on other cameras of the same
 car park. Night and indoor car parks are not part of this data. To repeat it, see
