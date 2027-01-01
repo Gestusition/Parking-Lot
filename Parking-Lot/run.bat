@@ -1,6 +1,9 @@
 @echo off
-echo Starting Smart Parking System...
 cd /d "%~dp0"
-call venv\Scripts\activate
-start /high /wait python main.py
+if not exist venv\Scripts\python.exe (
+    echo The virtual environment is missing. See README.md for the setup.
+    pause
+    exit /b 1
+)
+venv\Scripts\python.exe main.py
 pause

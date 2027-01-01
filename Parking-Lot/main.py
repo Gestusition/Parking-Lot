@@ -1,34 +1,65 @@
-import sys
+import argparse
 import os
+import sys
+import time
 
-# --- FORCE CPU MODE & OPTIMIZATIONS ---
-# CRITICAL: Set this BEFORE importing torch/ultralytics to avoid any GPU checks
-os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+ROOT = os.path.dirname(os.path.abspath(__file__))
 
-# Silence YOLO and Ultralytics
-os.environ["YOLO_VERBOSE"] = "False"
-os.environ["ULTRALYTICS_QUIET"] = "true"
-os.environ["ULTRALYTICS_NO_AUTOINSTALL"] = "True" # Prevent auto-updates/installs
-
-# Prevent "RAM usage" / Library errors (common in PyTorch/Windows)
-os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
-
-# Optimize CPU usage
-os.environ["OMP_NUM_THREADS"] = "auto"
-
-print(">> SYSTEM: Forcing CPU mode for maximum stability and speed.")
-
-from PyQt6.QtWidgets import QApplication
-from gui.main_window import MainWindow
 
 def main():
-    app = QApplication(sys.argv)
-    
-    # Create and show the main window
-    window = MainWindow()
-    window.show()
-    
-    sys.exit(app.exec())
+    parser = argparse.ArgumentParser(description="Smart Parking System")
+    parser.add_argument("--headless", action="store_true", help="run without a window")
+    args = parser.parse_args()
+    os.chdir(ROOT)  # all data files live next to the program
+
+    from core.config import Settings
+    from core.database import DatabaseManager
+    from core.display import DisplayServer, DisplayState
+    from core.parking_manager import ParkingManager
+
+    settings = Settings.load("settings.json")
+    db = DatabaseManager("parking.db")
+    manager = ParkingManager(db)
+    manager.load()
+    display = DisplayState()
+    server = DisplayServer(display, settings.display_host, settings.display_port)
+    print(f"Entrance sign: http://localhost:{server.port}/")
+    try:
+        if args.headless:
+            return run_headless(settings, manager, db, display)
+        from PyQt6.QtWidgets import QApplication
+
+        from gui.main_window import MainWindow
+
+        app = QApplication(sys.argv[:1])
+        window = MainWindow(settings, "settings.json", manager, db, display)
+        window.show()
+        return app.exec()
+    finally:
+        server.close()
+        db.close()
+
+
+def run_headless(settings, manager, db, display):
+    from core.engine import Engine
+
+    engine = Engine(settings, manager, db, display)
+    print(f"Running on {engine.detector.device}. Press Ctrl+C to stop.")
+    shown = None
+    try:
+        while True:
+            engine.step()
+            total, _, free = manager.get_stats()
+            line = engine.problem or f"{free} of {total} spots are free"
+            if line != shown:
+                print(time.strftime("%H:%M:%S"), line, flush=True)
+                shown = line
+            time.sleep(1.0 / max(settings.process_fps, 0.1))
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        engine.close()
+
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
