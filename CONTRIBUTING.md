@@ -27,8 +27,9 @@ send with it:
    sell it, as a part of NullSpace or apart from it, under any licence, commercial ones
    included, and to pass these rights on.
 3. The same goes for patents of yours that your contribution would otherwise infringe.
-4. You send it voluntarily and as it is, without payment and without any warranty. Neither
-   side owes the other anything beyond what is written here.
+4. You send it voluntarily and as it is, without any warranty. Payment is not guaranteed:
+   the author may offer one, but only what both sides have agreed in writing counts.
+   Apart from that, neither side owes the other anything beyond what is written here.
 
 Your name stays in the history of the repository.
 
