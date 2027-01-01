@@ -1,0 +1,23 @@
+version: 2
+updates:
+  # One pull request per week with all updates that belong together.
+  - package-ecosystem: pip
+    directory: /Parking-Lot
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Istanbul
+    open-pull-requests-limit: 3
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      timezone: Europe/Istanbul
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns: ["*"]
