@@ -17,6 +17,6 @@ packaging==26.4
 playwright==1.66.1
 pluggy==1.7.0
 pygments==2.21.1
-python-slugify==9.2.1
+python-slugify==10.0.1
 shiboken6==6.12.1
 text-unidecode==1.3
