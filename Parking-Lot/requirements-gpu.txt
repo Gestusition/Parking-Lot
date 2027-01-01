@@ -1,7 +1,33 @@
-# NVIDIA GPU. Install this INSTEAD of requirements.txt: the two versions of
-# ONNX Runtime must not be in the same environment.
-opencv-python
-numpy
-PySide6
-fast-alpr[onnx-gpu]>=0.4
-onnxruntime-gpu[cuda,cudnn]
+# NVIDIA graphics card, driver 580 or newer (CUDA 13; CUDA itself is included).
+# Never install this and requirements.txt in the same environment.
+# Every version is fixed, because newer ones do not always work together.
+# Dependabot suggests updates, and CI tries them before they are merged.
+
+# used by the program
+fast-alpr==0.4.0
+numpy==2.6.0
+onnxruntime-gpu==1.32.0
+opencv-python-headless==5.1.0.95
+pyside6-essentials==6.12.1
+
+# needed by the packages above
+colorama==0.4.6 ; sys_platform == 'win32'
+fast-plate-ocr==1.1.0
+flatbuffers==26.12.11
+markdown-it-py==4.4.0
+mdurl==0.1.2
+nvidia-cublas==13.11.0.59
+nvidia-cuda-nvrtc==13.5.79
+nvidia-cuda-runtime==13.5.76
+nvidia-cudnn-cu13==9.29.0.40
+nvidia-cufft==12.5.0.65
+nvidia-curand==10.4.5.76
+nvidia-nvjitlink==13.5.79
+open-image-models==0.6.0
+packaging==26.4
+protobuf==7.37.1
+pygments==2.21.1
+pyyaml==6.0.5
+rich==15.0.0
+shiboken6==6.12.1
+tqdm==4.70.2

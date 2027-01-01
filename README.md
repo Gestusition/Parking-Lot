@@ -5,22 +5,20 @@ the entrance, and can read number plates. No sensors in the ground or ceiling.
 
 ## Setup (Windows)
 
-```bat
-cd Parking-Lot
-python -m venv venv
-venv\Scripts\activate
-```
+Install Python 3.12 or 3.13, open the `Parking-Lot` folder inside this one, and
+start `run.bat`. The first time it runs `setup.bat`, which finds out whether there
+is an NVIDIA graphics card and installs the exact package versions that are tested
+together. The models download on first use.
 
-Then **one** of these, never both in the same environment:
+- Something does not start after an update? Run `setup.bat` again. It builds the
+  environment from scratch and keeps your spots and settings.
+- `setup.bat cpu` or `setup.bat gpu` chooses by hand. The graphics card needs
+  driver 580 or newer; CUDA does not have to be installed.
+- To be sure that the graphics card is used, set the device to `gpu` in Settings.
+  The program then stops with a message instead of changing to the slower CPU.
 
-```bat
-pip install -r requirements-gpu.txt    :: NVIDIA graphics card
-pip install -r requirements.txt        :: any other computer
-```
-
-Start it with `run.bat`. The models download on first use. To be sure that the
-graphics card is used, set the device to `gpu` in Settings: the program then stops
-with a message instead of changing to the slower CPU.
+On Linux: `python -m venv venv`, then `venv/bin/pip install -r requirements.txt`
+(or `requirements-gpu.txt`) and `venv/bin/python main.py`.
 
 Without a graphics card, set "Enlarge parts" to 1 or use few cameras: one picture
 took about 3 seconds on a 2-core test computer with the setting at 2, and 0.6 at 1.
@@ -114,7 +112,6 @@ packages and publishes a release.
 - A spot that no camera can see stays unknown. It is not counted as free.
 - A parked vehicle that hides most of the spot behind it blocks that spot too.
   Place cameras high up, or use a second one.
-- Not tried yet: a real NVIDIA card, RTSP cameras, and weeks of use.
 
 ## Licences
 
