@@ -1,6 +1,7 @@
 """Vehicle detection with YOLOX (Apache-2.0) on ONNX Runtime (MIT)."""
 import hashlib
 import os
+import shutil
 import urllib.request
 from dataclasses import dataclass
 from typing import Optional
@@ -29,7 +30,8 @@ def model_file(folder="models"):
         os.makedirs(folder, exist_ok=True)
         print("Downloading the vehicle model (36 MB)...", flush=True)
         part = path + ".part"
-        urllib.request.urlretrieve(MODEL_URL, part)
+        with urllib.request.urlopen(MODEL_URL, timeout=30) as r, open(part, "wb") as f:
+            shutil.copyfileobj(r, f)
         with open(part, "rb") as f:
             digest = hashlib.sha256(f.read()).hexdigest()
         if digest != MODEL_SHA256:
@@ -39,8 +41,8 @@ def model_file(folder="models"):
     return path
 
 
-def open_session(path, device="auto"):
-    """Open the model. device is auto, cpu or gpu; gpu fails when there is none."""
+def choose_providers(device="auto"):
+    """Return where ONNX Runtime should run a model. device is auto, cpu or gpu."""
     import onnxruntime as ort
 
     if device not in ("auto", "cpu", "gpu"):
@@ -49,12 +51,25 @@ def open_session(path, device="auto"):
     if device != "cpu" and "CUDAExecutionProvider" in ort.get_available_providers():
         ort.preload_dlls()  # finds the CUDA files that pip installed
         providers.insert(0, "CUDAExecutionProvider")
-    session = ort.InferenceSession(path, providers=providers)
-    # ONNX Runtime falls back to the CPU quietly when CUDA does not load.
-    if device == "gpu" and session.get_providers()[0] != "CUDAExecutionProvider":
+    return providers
+
+
+def device_of(sessions, device="auto"):
+    """Return gpu or cpu: where these models really run. gpu that does not work is an error.
+
+    ONNX Runtime falls back to the CPU quietly when CUDA does not load.
+    """
+    gpu = all(s.get_providers()[0] == "CUDAExecutionProvider" for s in sessions)
+    if device == "gpu" and not gpu:
         raise RuntimeError("No usable NVIDIA GPU. Install requirements-gpu.txt in a fresh "
                            "environment, or set the device to auto.")
-    return session
+    return "gpu" if gpu else "cpu"
+
+
+def open_session(path, device="auto"):
+    import onnxruntime as ort
+
+    return ort.InferenceSession(path, providers=choose_providers(device))
 
 
 class CarDetector:
@@ -66,8 +81,7 @@ class CarDetector:
     def __init__(self, device="auto", tiles=2, path=None):
         self.tiles = tiles
         self._session = open_session(path or model_file(), device)
-        gpu = self._session.get_providers()[0] == "CUDAExecutionProvider"
-        self.device = "gpu" if gpu else "cpu"
+        self.device = device_of([self._session], device)
         cells, strides = [], []
         for stride in (8, 16, 32):
             n = SIZE // stride

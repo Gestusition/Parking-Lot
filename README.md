@@ -14,8 +14,12 @@ together. The models download on first use.
   environment from scratch and keeps your spots and settings.
 - `setup.bat cpu` or `setup.bat gpu` chooses by hand. The graphics card needs
   driver 580 or newer; CUDA does not have to be installed.
-- To be sure that the graphics card is used, set the device to `gpu` in Settings.
-  The program then stops with a message instead of changing to the slower CPU.
+- While it runs, the window says where the models run, for example
+  `Running: vehicles on gpu, plates on gpu`. To be sure that the graphics card is used,
+  set the device to `gpu` in Settings. The program then stops with a message instead
+  of changing to the slower CPU.
+- Your spots and settings are in `parking_spots.json` and `settings.json`. The version
+  before the last save is kept as `.bak` and is used when a file is damaged.
 
 On Linux: `python -m venv venv`, then `venv/bin/pip install -r requirements.txt`
 (or `requirements-gpu.txt`) and `venv/bin/python main.py`.
@@ -47,30 +51,32 @@ This mode reacts to any object, so do not use it in a real car park.
 
 Plates are read from the vehicles in the picture, and optionally by a second
 camera at the entrance (`Gate camera`), which works far better. A plate should be
-at least 60 pixels wide, better 120. One is stored after several readings agree.
+at least 100 pixels wide, better 140: smaller ones are often misread, and a misread
+plate can look perfectly normal. One is stored after several readings agree.
 A `?` means that it does not look like a normal Turkish plate. Readings can still
 be wrong, so do not charge anyone by plate alone.
 
-Plates are personal data (KVKK). They are deleted after 30 days by default; turn
-plate reading off when you only need free spots.
+Plates are personal data (KVKK). They are deleted after 30 days by default, while the
+program runs and every time it starts. The plate of a car that is still parked stays
+until the car leaves. Turn plate reading off when you only need free spots.
 
 ## Accuracy
 
-**99.0 %** right on 250 photos of a real car park (CNR-EXT, 8626 spots, by day):
+**99.1 %** right on 250 photos of a real car park (CNR-EXT, 8807 spots, by day):
 
 | Weather | Right | Taken shown as free | Free shown as taken |
 |---|---|---|---|
-| Sunny | 98.9 % | 1.5 % | 0.4 % |
-| Overcast | 98.5 % | 2.7 % | 0.1 % |
-| Rainy | 99.6 % | 0.4 % | 0.3 % |
-| All | 99.0 % | 1.7 % | 0.3 % |
+| Sunny | 98.6 % | 2.2 % | 0.2 % |
+| Overcast | 99.2 % | 1.4 % | 0.2 % |
+| Rainy | 99.7 % | 0.3 % | 0.2 % |
+| All | 99.1 % | 1.5 % | 0.2 % |
 
 Every photo was judged alone. The settings were chosen on other cameras of the same
 car park. Night and indoor car parks are not part of this data. To repeat it, see
 `tools/benchmark_cnrpark.py`.
 
-Plates: of 300 drawn plates, 93 % were read right, 2 % wrong and 5 % not at all.
-Real plates have not been measured.
+This counts single spots. A photo shows many, so a completely full car park can still
+show a free spot now and then. Plate reading has not been measured on real plates.
 
 Your car park and camera angles are different. Measure them with your own video:
 
@@ -109,7 +115,9 @@ packages and publishes a release.
 
 ## Limits
 
-- A spot that no camera can see stays unknown. It is not counted as free.
+- A spot that no camera can see stays unknown. It is not counted as free. The same is
+  true when the camera that saw the car fails, and the other one of that spot sees nothing.
+- In the dark, cars are missed and shown as free. Light the car park at night.
 - A parked vehicle that hides most of the spot behind it blocks that spot too.
   Place cameras high up, or use a second one.
 

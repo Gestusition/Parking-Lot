@@ -7,6 +7,7 @@ from core.database import DatabaseManager
 from core.detector import Vehicle
 from core.parking_manager import ParkingManager, Stats, View
 from core.plates import Plate
+from core.tracker import Tracker
 
 SIZE = (800, 450)
 A = [(100, 100), (200, 100), (200, 300), (100, 300)]
@@ -211,3 +212,188 @@ def test_version_2_file_still_loads(make, tmp_path):
     m = make()
     m.load()
     assert m.spot_at(0.18, 0.4) == 7
+
+
+def test_hidden_car_is_not_free_when_its_camera_fails(make, tmp_path):
+    """Camera 1 cannot see the car behind the pillar, camera 2 can, and then fails."""
+    db = DatabaseManager(str(tmp_path / "p.db"))
+    m = make(A, db=db)
+    m.add_spot(frac(B), "2", same_as=1)
+    see(m, 5, "12", _1=[], _2=[Vehicle((205, 110, 295, 290), 0.9, 1)])
+    see(m, 30, "1", _1=[])
+    assert m.get_stats() == Stats(1, 0, 0, 1) and list(db.open_sessions()) == [1]
+    see(m, 5, "12", _1=[], _2=[])
+    assert m.get_stats() == Stats(1, 0, 1, 0) and db.open_sessions() == {}
+
+
+def test_linked_spot_still_works_with_one_camera(make):
+    m = make(A)
+    m.add_spot(frac(B), "2", same_as=1)
+    see(m, 5, "12", _1=[], _2=[])
+    see(m, 5, "1", _1=[])
+    assert m.get_stats() == Stats(1, 0, 1, 0)
+    see(m, 5, "1", _1=[IN_A])
+    assert m.get_stats() == Stats(1, 1, 0, 0)
+
+
+def test_restart_waits_for_every_camera_before_freeing_a_spot(make, tmp_path):
+    db = DatabaseManager(str(tmp_path / "p.db"))
+    m = make(A, db=db)
+    m.add_spot(frac(B), "2", same_as=1)
+    m.save()
+    db.enter(1)
+    m.load()
+    see(m, 10, "1", _1=[])  # camera 2 has not connected yet
+    assert list(db.open_sessions()) == [1]
+
+
+def test_one_picture_never_decides_while_another_camera_goes_on(make):
+    m = make(A)
+    m.add_spot(frac(B), "2")
+    passing = [Vehicle((205, 110, 295, 290), 0.9, 1)]
+    see(m, 5, "12", _1=[], _2=[])
+    see(m, 0.2, "12", _1=[], _2=passing)
+    see(m, 10, "12", _1=[])            # camera 2 hangs
+    assert m.get_stats().occupied == 0
+    see(m, 5, "12", _1=[], _2=passing)
+    see(m, 0.2, "12", _1=[], _2=[])    # one missed detection, then it hangs again
+    see(m, 10, "12", _1=[])
+    assert m.get_stats().occupied == 1
+
+
+PARKED = Vehicle((115, 120, 185, 290), 0.9)
+
+
+@pytest.mark.parametrize("own_plate", [None, "34ABC123"])
+@pytest.mark.parametrize("hidden", [False, True])
+def test_plate_of_a_passing_car_is_not_written_for_the_parked_one(make, tmp_path, own_plate, hidden):
+    db = DatabaseManager(str(tmp_path / "p.db"))
+    m, tracker, now = make(A, db=db), Tracker(), 0.0
+    plates = {}
+
+    def look(vehicles):
+        nonlocal now
+        now += 0.2
+        found = tracker.update(vehicles, now)
+        m.update({"1": View(found, SIZE)}, 0.2)
+        m.set_plates(plates.get)
+        return found
+
+    for _ in range(30):
+        parked = look([PARKED])[0]
+    if own_plate:
+        plates["1", parked.track_id] = Plate(own_plate, 1.0)
+    look([PARKED])
+    for x in range(-100, 500, 40):  # a van drives by, in front of the parked car
+        van = Vehicle((x, 90, x + 150, 330), 0.9)
+        found = look([van] if hidden and 0 < x < 250 else [van, PARKED])
+        plates["1", found[0].track_id] = Plate("06XYZ99", 1.0)
+        assert db._read("SELECT plate FROM sessions") == [(own_plate,)]
+    for _ in range(30):
+        look([PARKED])
+    assert db._read("SELECT plate, left_at FROM sessions") == [(own_plate, None)]
+
+
+@pytest.mark.parametrize("pause", [0.2, 1, 3])
+def test_next_car_does_not_get_the_plate_of_the_one_before(make, tmp_path, pause):
+    db = DatabaseManager(str(tmp_path / "p.db"))
+    m, tracker, now, plates = make(A, db=db), Tracker(), 0.0, {}
+    for vehicles, plate in ([PARKED], "34ABC123"), ([], None), ([PARKED], "06XYZ99"):
+        end = now + 20
+        while now < end:
+            now += pause
+            found = tracker.update(vehicles, now)
+            for v in found:
+                plates.setdefault(("1", v.track_id), Plate(plate, 1.0))
+            m.update({"1": View(found, SIZE)}, pause)
+            m.set_plates(plates.get)
+    assert db._read("SELECT plate FROM sessions ORDER BY id") == [("34ABC123",), ("06XYZ99",)]
+
+
+def test_another_car_after_a_restart_is_a_new_visit(make, tmp_path):
+    db = DatabaseManager(str(tmp_path / "p.db"))
+    m = make(A, db=db)
+    m.save()
+    db.enter(1)
+    db.set_plate(1, "34ABC123")
+    m.load()
+    run(m, [IN_A], 5)
+    m.set_plates({("1", 1): Plate("06XYZ99", 1.0)}.get)
+    assert db._read("SELECT plate, left_at IS NULL FROM sessions ORDER BY id") == [
+        ("34ABC123", 0), ("06XYZ99", 1)]
+
+
+@pytest.mark.parametrize("text, needs_check, kept", [
+    ("34ABC128", False, "34ABC128"), ("34ABC", True, "34ABC123"), ("X4RBC", True, "34ABC123")])
+def test_a_misread_is_not_another_car(make, tmp_path, text, needs_check, kept):
+    db = DatabaseManager(str(tmp_path / "p.db"))
+    m = make(A, db=db)
+    run(m, [IN_A], 5)
+    m.set_plates({("1", 1): Plate("34ABC123", 1.0)}.get)
+    m.set_plates({("1", 1): Plate(text, 1.0, needs_check)}.get)
+    assert db._read("SELECT plate FROM sessions") == [(kept,)]
+
+
+def test_car_across_the_line_takes_both_spots_and_does_not_flicker(make, tmp_path):
+    db = DatabaseManager(str(tmp_path / "p.db"))
+    m = make(A, B, db=db)
+    shake = np.random.default_rng(0)
+    for i in range(1500):  # 5 minutes
+        box = np.array((150, 105, 250, 295)) + shake.normal(0, 3, 4)
+        m.update({"1": View([Vehicle(tuple(box), 0.9, 1)], SIZE)}, 0.2)
+        assert i < 30 or m.get_stats().free == 0
+    assert db._read("SELECT count(*) FROM sessions") == [(2,)]
+
+
+def test_spot_numbers_are_not_used_again(make, tmp_path):
+    db = DatabaseManager(str(tmp_path / "p.db"))
+    m = make(A, B, db=db)
+    db.enter(2)
+    m.delete_spot(2)
+    assert m.add_spot(frac(B)) == 3
+    m.delete_spot(3)  # never taken, so only the file knows it
+    m.save()
+    again = ParkingManager(db, m.spots_path, m.reference_path)
+    again.load()
+    assert again.add_spot(frac(B)) == 4
+
+
+def test_spots_follow_a_renamed_camera(make):
+    m = make(A, B)
+    m.calibrate({"1": scene()})
+    m.cameras = {"front"}
+    assert m.cameras_of_spots() == {"1": 2}
+    m.move_spots("1", "front")
+    m.save()
+    again = ParkingManager(None, m.spots_path, m.reference_path)
+    again.load()
+    assert again.cameras_of_spots() == {"front": 2} and again.spot_at(0.18, 0.4, "front") == 1
+    for _ in range(25):  # the empty picture moved too
+        again.update({"front": View([], SIZE, scene(car=True))}, 0.2)
+    assert again.get_stats() == Stats(2, 1, 1, 0)
+    again.delete_spots_of("front")
+    assert again.get_stats().total == 0
+
+
+@pytest.mark.parametrize("damage", ["", "[[[1,", '{"version": 3}', "5"])
+def test_damaged_spot_file_is_kept_and_the_copy_is_used(make, tmp_path, damage):
+    m = make(A)
+    m.save()
+    m.add_spot(frac(B))
+    m.save()  # the copy still has one spot
+    (tmp_path / "spots.json").write_text(damage)
+    again, notices = ParkingManager(None, m.spots_path, m.reference_path), []
+    again.load(notices)
+    assert again.get_stats().total == 1 and len(notices) == 2
+    assert [p.read_text() for p in tmp_path.glob("spots.json.broken-*")] == [damage]
+
+
+def test_one_bad_spot_does_not_take_the_others_with_it(make, tmp_path):
+    m = make(A, B)
+    m.save()
+    data = json.loads((tmp_path / "spots.json").read_text())
+    data["spots"][0]["views"]["1"] = [[0, 0]]
+    (tmp_path / "spots.json").write_text(json.dumps(data))
+    notices = []
+    m.load(notices)
+    assert [s.id for s in m._spots] == [2] and "1 spots" in notices[0]

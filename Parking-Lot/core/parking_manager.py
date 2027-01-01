@@ -1,18 +1,24 @@
 """Decides which spots are taken. No GUI, camera or model code lives here."""
-import json
 import os
+import shutil
 import threading
+import time
 from dataclasses import dataclass, field
 from typing import Optional
 
 import cv2
 import numpy as np
 
-from core.config import write_json
+from core.config import read_json, write_json
+from core.plates import distance
 
 OLD_FRAME = (800, 450)  # files from the first version hold pixels of this size
 OLD_CAMERA = "1"        # older files know one camera only
 BLOCKED = 0.85          # a vehicle that hides this much of a second spot blocks it too
+# A car on the line covers two spots about equally and takes both. Measured on CNR-EXT:
+# 0.8 costs 0.01 to 0.05 points of accuracy, 0.6 costs up to 0.3.
+ON_THE_LINE = 0.8
+STAYS_ON_THE_LINE = 0.7  # the limit for a vehicle that has the second spot already
 
 
 @dataclass
@@ -25,7 +31,12 @@ class Spot:
     known: bool = False          # watched for long enough to say anything
     plate: Optional[str] = None
     plate_needs_check: bool = False
-    track: Optional[tuple] = None                 # (camera, track id)
+    looked: Optional[float] = None                # when a picture last showed this spot
+    resumed: bool = False        # parked before the program started; maybe gone since
+    track: Optional[tuple] = None                 # (camera, track id) of the parked vehicle
+    candidate: Optional[tuple] = None             # a track that may replace it
+    candidate_for: float = 0.0                    # seconds that the candidate is there
+    here: dict = field(default_factory=dict, repr=False)  # camera -> track ids, best first
     seen: dict = field(default_factory=dict)      # camera -> a vehicle was there
     references: dict = field(default_factory=dict, repr=False)
 
@@ -63,18 +74,28 @@ def covered(spot_px, box):
     return float(cv2.intersectConvexConvex(spot_px, corners)[0]) / cv2.contourArea(spot_px)
 
 
-def assign(spots_px, vehicles, min_overlap=0.35):
+def same_plate(a, b):
+    """True when two readings may come from one vehicle: a misread or a part of it."""
+    return distance(a, b) <= 2 or a in b or b in a
+
+
+def assign(spots_px, vehicles, min_overlap=0.35, held=None):
     """Return {spot id: vehicle}. spots_px maps a spot id to its corners in pixels.
 
     A vehicle takes the spot it covers most. It takes more spots only when it
-    hides them almost completely, like a lorry or a car parked across the line.
+    hides them almost completely, like a lorry, or covers them about as much as the
+    first one, like a car parked across the line. held maps a spot to the track id
+    that had it before, so that a shaking box does not switch spots on and off.
     """
-    taken = {}
+    taken, held = {}, held or {}
     for v in vehicles:
         scores = {spot: covered(px, v.box) for spot, px in spots_px.items()}
         best = max(scores, key=scores.get, default=None)
         for spot, score in scores.items():
-            takes = score >= (min_overlap if spot == best else BLOCKED)
+            stays = v.track_id is not None and held.get(spot) == v.track_id
+            share = STAYS_ON_THE_LINE if stays else ON_THE_LINE
+            takes = score >= (min_overlap if spot == best else
+                              min(BLOCKED, max(min_overlap, share * scores[best])))
             if takes and score > taken.get(spot, (0.0, None))[0]:
                 taken[spot] = (score, v)
     return {spot: v for spot, (_, v) in taken.items()}
@@ -89,6 +110,9 @@ class ParkingManager:
         self._lock = threading.RLock()
         self._spots = []
         self._empty_scenes = {}      # camera -> small picture of the empty scene
+        self._clock = 0.0            # seconds of watching, the sum of every dt
+        self._next_id = 1            # numbers are never used twice: the history knows them
+        self.cameras = None          # names in the settings; None = every camera counts
 
     # --- spots -----------------------------------------------------------
 
@@ -103,10 +127,11 @@ class ParkingManager:
                 spot = next(s for s in self._spots if s.id == same_as)
                 spot.views[camera] = pts
                 return spot.id
-            used = [s.id for s in self._spots]
+            used = [s.id for s in self._spots] + [self._next_id - 1]
             if self.db:
-                used += self.db.open_sessions()
-            spot = Spot(max(used, default=0) + 1, {camera: pts})
+                used.append(self.db.last_spot_id())
+            spot = Spot(max(used) + 1, {camera: pts})
+            self._next_id = spot.id + 1
             self._spots.append(spot)
             return spot.id
 
@@ -114,7 +139,7 @@ class ParkingManager:
         """Remove a spot from one camera. Without any camera left it is gone."""
         with self._lock:
             spot = next(s for s in self._spots if s.id == spot_id)
-            for store in (spot.views, spot.seen, spot.references):
+            for store in (spot.views, spot.seen, spot.here, spot.references):
                 if camera is None:
                     store.clear()
                 else:
@@ -123,6 +148,30 @@ class ParkingManager:
                 self._spots.remove(spot)
                 if self.db:
                     self.db.leave(spot_id)
+
+    def cameras_of_spots(self):
+        """Return {camera: number of spots that are drawn on it}."""
+        with self._lock:
+            names = [camera for s in self._spots for camera in s.views]
+        return {name: names.count(name) for name in dict.fromkeys(names)}
+
+    def move_spots(self, old, new):
+        """Give the spots of one camera to another, for example after renaming it."""
+        with self._lock:
+            for s in self._spots:
+                for store in (s.views, s.seen, s.here, s.references):
+                    if old in store:
+                        value = store.pop(old)
+                        store.setdefault(new, value)
+                s.track = s.candidate = None
+            if old in self._empty_scenes:
+                self._empty_scenes.setdefault(new, self._empty_scenes.pop(old))
+                self._save_references()
+
+    def delete_spots_of(self, camera):
+        with self._lock:
+            for spot_id in [s.id for s in self._spots if camera in s.views]:
+                self.delete_spot(spot_id, camera)
 
     def spot_at(self, x, y, camera=OLD_CAMERA):
         with self._lock:
@@ -152,32 +201,50 @@ class ParkingManager:
 
     def save(self):
         with self._lock:
-            data = {"version": 3, "spots": [
+            data = {"version": 3, "next_id": self._next_id, "spots": [
                 {"id": s.id, "views": {
                     camera: [[round(float(v), 6) for v in p] for p in pts]
                     for camera, pts in s.views.items()}}
                 for s in self._spots]}
         write_json(self.spots_path, data)
 
-    def load(self):
-        """Load spots, old files included, and resume the open sessions."""
-        if not os.path.exists(self.spots_path):
+    def load(self, notices=None):
+        """Load spots, old files included, and resume the open sessions.
+
+        Problems go to the list `notices`. A spot that is not valid is left out.
+        """
+        notices = [] if notices is None else notices
+        data = read_json(self.spots_path, lambda d: isinstance(d, list) or (
+            isinstance(d, dict) and isinstance(d.get("spots"), list)), notices)
+        if data is None:
             return
-        with open(self.spots_path, encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, list):
-            rows = [(i + 1, {OLD_CAMERA: np.array(p, dtype=np.float32) / OLD_FRAME})
-                    for i, p in enumerate(data)]
-        else:
-            rows = [(s["id"], s.get("views") or {OLD_CAMERA: s["points"]})
-                    for s in data["spots"]]
+        old = isinstance(data, list)
+        spots, bad = [], 0
+        for i, row in enumerate(data if old else data["spots"]):
+            try:
+                if old:
+                    spot = Spot(i + 1, {OLD_CAMERA: order_points(
+                        np.array(row, dtype=np.float32) / OLD_FRAME)})
+                else:
+                    views = row.get("views") or {OLD_CAMERA: row["points"]}
+                    spot = Spot(int(row["id"]), {c: order_points(p) for c, p in views.items()})
+                spots.append(spot)
+            except (AttributeError, KeyError, TypeError, ValueError):
+                bad += 1
+        if bad:
+            aside = f"{self.spots_path}.broken-{time.strftime('%Y%m%d-%H%M%S')}"
+            shutil.copyfile(self.spots_path, aside)
+            notices.append(f"{bad} spots are not valid and were left out. "
+                           f"The whole file is kept as {aside}.")
         parked = self.db.open_sessions() if self.db else {}
         with self._lock:
-            self._spots = [Spot(i, {c: order_points(p) for c, p in views.items()})
-                           for i, views in rows]
+            self._spots = spots
+            given = 1 if old else data.get("next_id", 1)
+            self._next_id = max([given if isinstance(given, int) else 1]
+                                + [s.id + 1 for s in spots])
             for s in self._spots:
                 if s.id in parked:
-                    s.occupied, s.level = True, 1.0
+                    s.occupied, s.level, s.resumed = True, 1.0, True
                     s.plate, s.plate_needs_check = parked[s.id]
             self._load_references()
 
@@ -193,52 +260,96 @@ class ParkingManager:
         and a car seen in an empty spot is rare.
         """
         online = set(views) if online is None else set(online)
+        dt = max(dt, 0.0)
+        self._clock += dt
         # One look must never decide a spot, also when a look takes long.
-        dt = min(max(dt, 0.0), min(enter_seconds, leave_seconds) / 2)
+        longest = min(enter_seconds, leave_seconds) / 2
         with self._lock:
             for camera, view in views.items():
                 self._look(camera, view, min_overlap)
             for s in self._spots:
-                seen = [s.seen[c] for c in s.views if c in online and c in s.seen]
-                if not seen:
-                    s.known, s.watched = False, 0.0
+                cameras = [c for c in s.views if self.cameras is None or c in self.cameras]
+                seen = {c: s.seen[c] for c in cameras if c in online and c in s.seen}
+                # Another camera saw the vehicle and is down now: nobody knows if it left.
+                blind = s.occupied and not any(seen.values()) and any(
+                    s.seen.get(c, True) for c in cameras if c not in seen)
+                if not seen or blind:
+                    s.known, s.watched, s.looked = False, 0.0, None
                     continue
-                s.watched += dt
+                if not any(c in views for c in seen):
+                    continue  # no new picture of this spot, so nothing was learned
+                step = min(dt if s.looked is None else self._clock - s.looked, longest)
+                s.looked = self._clock
+                s.watched += step
                 s.known = s.known or s.watched >= enter_seconds - 1e-6
-                if any(seen):
-                    s.level = min(1.0, s.level + dt / enter_seconds)
+                self._follow(s, seen, step, enter_seconds)
+                if any(seen.values()):
+                    s.level = min(1.0, s.level + step / enter_seconds)
                 else:
-                    s.level = max(0.0, s.level - dt / leave_seconds)
+                    s.level = max(0.0, s.level - step / leave_seconds)
                 if not s.occupied and s.level >= 1.0 - 1e-6:
                     s.occupied = True
                     if self.db:
                         self.db.enter(s.id)
                 elif s.occupied and s.level <= 1e-6:
-                    s.occupied, s.plate, s.track = False, None, None
+                    s.occupied, s.plate, s.track, s.resumed = False, None, None, False
                     if self.db:
                         self.db.leave(s.id)
+
+    def _follow(self, s, seen, step, enter_seconds):
+        """Keep s.track on the parked vehicle.
+
+        A vehicle that passes in front can hide the parked one, and its plate must
+        not be written down for this spot. So another track only takes over when the
+        old one is gone and the new one stays as long as a car that parks.
+        """
+        tracks = [(c, t) for c in seen for t in s.here.get(c, [])]
+        if s.track in tracks or not tracks:
+            s.candidate, s.candidate_for = None, 0.0
+            return
+        if s.candidate not in tracks:
+            s.candidate, s.candidate_for = tracks[0], 0.0
+        s.candidate_for += step
+        if s.candidate_for >= enter_seconds - 1e-6:
+            s.track, s.candidate = s.candidate, None
 
     def _look(self, camera, view, min_overlap):
         here = {s.id: s for s in self._spots if camera in s.views}
         pixels = {i: (s.views[camera] * view.frame_size).astype(np.float32)
                   for i, s in here.items()}
-        taken = assign(pixels, view.vehicles, min_overlap)
+        taken = assign(pixels, view.vehicles, min_overlap,
+                       {i: s.here[camera][0] for i, s in here.items() if s.here.get(camera)})
         changed = self._changed_spots(camera, view.frame) if view.frame is not None else set()
         for i, s in here.items():
             s.seen[camera] = i in taken or i in changed
-            # Stay with the camera that already follows this vehicle.
-            if i in taken and (s.track is None or s.track[0] == camera or not s.seen.get(s.track[0])):
-                s.track = (camera, taken[i].track_id)
+            # The one that takes the spot, then the others that cover it too.
+            others = [v.track_id for v in view.vehicles
+                      if covered(pixels[i], v.box) >= min_overlap] if i in taken else []
+            s.here[camera] = list(dict.fromkeys(
+                t for t in [taken[i].track_id, *others] if t is not None)) if i in taken else []
 
     def set_plates(self, plate_of_track):
         """Attach plates to parked vehicles. plate_of_track maps a track to a Plate."""
         with self._lock:
             for s in self._spots:
                 plate = plate_of_track(s.track) if s.occupied and s.track else None
-                if plate and plate.text != s.plate:
-                    s.plate, s.plate_needs_check = plate.text, plate.needs_check
-                    if self.db:
-                        self.db.set_plate(s.id, plate.text, plate.needs_check)
+                if not plate:
+                    continue
+                before, resumed, s.resumed = s.plate, s.resumed, False
+                if plate.text == before:
+                    continue
+                worse = before and plate.needs_check and not s.plate_needs_check
+                other = before and not same_plate(plate.text, before)
+                if worse and not (other and resumed):
+                    continue  # a part of the plate, or dirt: keep the good reading
+                if other and self.db:
+                    # Another car took the spot unnoticed, for example while the program
+                    # was off. The visit of the first one stays in the history.
+                    self.db.leave(s.id)
+                    self.db.enter(s.id)
+                s.plate, s.plate_needs_check = plate.text, plate.needs_check
+                if self.db:
+                    self.db.set_plate(s.id, plate.text, plate.needs_check)
 
     # --- optional reference picture ----------------------------------------
 
@@ -251,10 +362,13 @@ class ParkingManager:
                 for s in self._spots:
                     if camera in s.views:
                         s.references[camera] = _crop(grey, s.views[camera])
-            data = {f"scene@{c}": scene for c, scene in self._empty_scenes.items()}
-            for s in self._spots:
-                data.update({f"{s.id}@{c}": ref for c, ref in s.references.items()})
-            np.savez_compressed(self.reference_path, **data)
+            self._save_references()
+
+    def _save_references(self):
+        data = {f"scene@{c}": scene for c, scene in self._empty_scenes.items()}
+        for s in self._spots:
+            data.update({f"{s.id}@{c}": ref for c, ref in s.references.items()})
+        np.savez_compressed(self.reference_path, **data)
 
     def _load_references(self):
         if os.path.exists(self.reference_path):
